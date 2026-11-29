@@ -77,7 +77,10 @@ export async function actualizarCacheLocalDesdeSupabase() {
         }
       })
 
-      const prodsConCosto = await enriquecerProductosConCosto(resProd.data)
+      const prodsConCosto = await enriquecerProductosConCosto(
+        resProd.data,
+        true
+      )
 
       const productosConStock = prodsConCosto.map((p) => ({
         ...p,
@@ -88,6 +91,9 @@ export async function actualizarCacheLocalDesdeSupabase() {
         tipo_beneficio_mayor: p.tipo_beneficio_mayor || 'precio_mayor',
         bonif_compra_paquetes: Number(p.bonif_compra_paquetes) || 0,
         bonif_regalo_paquetes: Number(p.bonif_regalo_paquetes) || 0,
+        reglas_bonificacion: Array.isArray(p.reglas_bonificacion)
+          ? p.reglas_bonificacion
+          : [],
         stock_central_ref: mapaStock[p.id]?.central || 0,
         stock_almacen_ref: mapaStock[p.id]?.almacen || 0,
         actualizado_en: new Date().toISOString(),

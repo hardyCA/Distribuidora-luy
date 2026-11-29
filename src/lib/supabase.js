@@ -30,6 +30,7 @@ ALTER TABLE perfiles ADD COLUMN IF NOT EXISTS usuario_login TEXT;`
 
 const COSTOS_STORAGE_PATH = 'config/costos_productos.json'
 const COSTOS_LOCAL_KEY = 'bevflow_costos_productos_v1'
+const BONIF_LOCAL_KEY = 'bevflow_bonificaciones_productos_v1'
 
 /**
  * Convierte un nombre o usuario en un identificador limpio (ej. "Marco Rojas" -> "marco.rojas")
@@ -800,11 +801,203 @@ export async function enriquecerMovimientosConCosto(listaMovimientos = []) {
   })
 }
 
-export async function enriquecerProductosConCosto(listaProductos = []) {
+export function normalizarListaReglasBonificacion(reglasRaw = []) {
+  if (!Array.isArray(reglasRaw)) return []
+  const limpias = reglasRaw
+    .map((r) => ({
+      compra_paquetes: Math.max(1, parseInt(r?.compra_paquetes, 10) || 0),
+      regalo_cantidad: Math.max(1, parseInt(r?.regalo_cantidad, 10) || 0),
+      regalo_formato: r?.regalo_formato === 'botella' ? 'botella' : 'paquete',
+    }))
+    .filter((r) => r.compra_paquetes > 0 && r.regalo_cantidad > 0)
+
+  // Evitar duplicados con el mismo compra_paquetes conservando la última edición y ordenar de menor a mayor
+  const porCompra = new Map()
+  limpias.forEach((r) => {
+    porCompra.set(r.compra_paquetes, r)
+  })
+  return Array.from(porCompra.values()).sort(
+    (a, b) => a.compra_paquetes - b.compra_paquetes
+  )
+}
+
+function leerBonificacionesLocal() {
+  if (typeof localStorage === 'undefined') return {}
+  try {
+    const raw = localStorage.getItem(BONIF_LOCAL_KEY)
+    return raw ? JSON.parse(raw) : {}
+  } catch {
+    return {}
+  }
+}
+
+function escribirBonificacionesLocal(mapa) {
+  if (typeof localStorage === 'undefined') return
+  try {
+    localStorage.setItem(BONIF_LOCAL_KEY, JSON.stringify(mapa || {}))
+  } catch {
+    // ignore
+  }
+}
+
+let _cacheBonifMemoria = null
+let _cacheBonifTimestamp = 0
+let _promesaBonifEnCurso = null
+const CACHE_BONIF_TTL_MS = 60 * 1000
+
+export async function obtenerMapaBonificacionesRespaldo(forzarRecarga = false) {
+  const ahora = Date.now()
+  if (
+    !forzarRecarga &&
+    _cacheBonifMemoria &&
+    ahora - _cacheBonifTimestamp < CACHE_BONIF_TTL_MS
+  ) {
+    return _cacheBonifMemoria
+  }
+
+  if (!forzarRecarga && _promesaBonifEnCurso) {
+    return _promesaBonifEnCurso
+  }
+
+  _promesaBonifEnCurso = (async () => {
+    const local = leerBonificacionesLocal()
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      _cacheBonifMemoria = local
+      _cacheBonifTimestamp = Date.now()
+      return local
+    }
+
+    try {
+      const { data: listaArchivos, error: errList } = await supabaseAdmin.storage
+        .from('productos')
+        .list('config', { limit: 30, search: 'bonificaciones_productos' })
+
+      const candidatos = (!errList && Array.isArray(listaArchivos) ? listaArchivos : [])
+        .map((f) => f?.name || '')
+        .filter(
+          (name) =>
+            name === 'bonificaciones_productos.json' ||
+            /^bonificaciones_productos_\d+\.json$/.test(name)
+        )
+        .sort((a, b) => {
+          const tsA = Number((a.match(/(\d+)/) || [])[1] || 0)
+          const tsB = Number((b.match(/(\d+)/) || [])[1] || 0)
+          return tsB - tsA
+        })
+
+      if (candidatos.length > 0) {
+        const rutaMasReciente = `config/${candidatos[0]}`
+        const { data, error } = await supabaseAdmin.storage
+          .from('productos')
+          .download(rutaMasReciente)
+        if (!error && data) {
+          const txt = await data.text()
+          const remoto = JSON.parse(txt || '{}')
+          const combinado = { ...local, ...remoto }
+          Object.keys(combinado).forEach((k) => {
+            if (!remoto[k] && combinado[k]?._eliminado) {
+              delete combinado[k]
+            }
+          })
+          escribirBonificacionesLocal(combinado)
+          _cacheBonifMemoria = combinado
+          _cacheBonifTimestamp = Date.now()
+          return combinado
+        }
+      }
+    } catch {
+      // ignore offline
+    }
+
+    _cacheBonifMemoria = local
+    _cacheBonifTimestamp = Date.now()
+    return local
+  })()
+
+  try {
+    return await _promesaBonifEnCurso
+  } finally {
+    _promesaBonifEnCurso = null
+  }
+}
+
+export async function guardarReglasBonificacionRespaldo({
+  productoIds = [],
+  reglas = [],
+}) {
+  const idsValidos = (productoIds || []).filter(Boolean)
+  if (idsValidos.length === 0) return
+
+  const reglasLimpias = normalizarListaReglasBonificacion(reglas)
+  const actual = await obtenerMapaBonificacionesRespaldo(true)
+  const nuevoMapa = { ...actual }
+  const ahoraIso = new Date().toISOString()
+
+  idsValidos.forEach((id) => {
+    if (reglasLimpias.length > 0) {
+      nuevoMapa[id] = {
+        reglas: reglasLimpias,
+        actualizado_en: ahoraIso,
+      }
+    } else {
+      delete nuevoMapa[id]
+    }
+  })
+
+  escribirBonificacionesLocal(nuevoMapa)
+  _cacheBonifMemoria = nuevoMapa
+  _cacheBonifTimestamp = Date.now()
+
+  if (typeof navigator !== 'undefined' && navigator.onLine) {
+    try {
+      const nuevoNombre = `bonificaciones_productos_${Date.now()}.json`
+      const nuevaRuta = `config/${nuevoNombre}`
+      const blob = new Blob([JSON.stringify(nuevoMapa)], {
+        type: 'application/json',
+      })
+      const { error: upErr } = await supabaseAdmin.storage
+        .from('productos')
+        .upload(nuevaRuta, blob, {
+          upsert: true,
+          contentType: 'application/json',
+          cacheControl: '0',
+        })
+
+      if (!upErr) {
+        const { data: previos } = await supabaseAdmin.storage
+          .from('productos')
+          .list('config', { limit: 30, search: 'bonificaciones_productos' })
+        const obsoletos = (previos || [])
+          .map((f) => f?.name)
+          .filter(
+            (name) =>
+              name &&
+              name !== nuevoNombre &&
+              (name === 'bonificaciones_productos.json' ||
+                /^bonificaciones_productos_\d+\.json$/.test(name))
+          )
+          .map((name) => `config/${name}`)
+        if (obsoletos.length > 0) {
+          await supabaseAdmin.storage.from('productos').remove(obsoletos)
+        }
+      }
+    } catch {
+      // queda en localStorage si falla la red temporalmente
+    }
+  }
+}
+
+export async function enriquecerProductosConCosto(
+  listaProductos = [],
+  forzarRecarga = false
+) {
   if (!Array.isArray(listaProductos) || listaProductos.length === 0) {
     return []
   }
-  const mapaRespaldo = await obtenerMapaCostosRespaldo()
+  const [mapaRespaldo, mapaBonif] = await Promise.all([
+    obtenerMapaCostosRespaldo(forzarRecarga),
+    obtenerMapaBonificacionesRespaldo(forzarRecarga),
+  ])
   return listaProductos.map((p) => {
     const tieneColumnaNativa =
       p.costo_paquete !== undefined && p.costo_paquete !== null
@@ -812,9 +1005,31 @@ export async function enriquecerProductosConCosto(listaProductos = []) {
     const costoRespaldo = Number(mapaRespaldo[p.id]) || 0
     const costoFinal =
       tieneColumnaNativa && costoNativo > 0 ? costoNativo : costoRespaldo
+
+    let reglasBonificacion = []
+    if (p.tipo_beneficio_mayor === 'bonificacion') {
+      const guardadas = normalizarListaReglasBonificacion(
+        mapaBonif?.[p.id]?.reglas
+      )
+      if (guardadas.length > 0) {
+        reglasBonificacion = guardadas
+      } else {
+        const cDef = Math.max(1, Number(p.bonif_compra_paquetes) || 5)
+        const rDef = Math.max(1, Number(p.bonif_regalo_paquetes) || 1)
+        reglasBonificacion = [
+          {
+            compra_paquetes: cDef,
+            regalo_cantidad: rDef,
+            regalo_formato: 'paquete',
+          },
+        ]
+      }
+    }
+
     return {
       ...p,
       costo_paquete: costoFinal,
+      reglas_bonificacion: reglasBonificacion,
     }
   })
 }
@@ -1850,7 +2065,7 @@ export async function cancelarPedidoPreventa({ pedido }) {
     if (detalles.length === 0) {
       const { data: detBd } = await supabaseAdmin
         .from('venta_detalles')
-        .select('producto_id, tipo_venta, cantidad, unidades_totales_descontar, productos(unidades_por_paquete)')
+        .select('producto_id, tipo_venta, cantidad, unidades_totales_descontar, nota_surtido, productos(unidades_por_paquete)')
         .eq('venta_id', pedido.id)
       detalles = detBd || []
     }
@@ -1862,9 +2077,11 @@ export async function cancelarPedidoPreventa({ pedido }) {
         1,
         Number(det.productos?.unidades_por_paquete) || 6
       )
+      const esBonoBot = String(det.nota_surtido || '').includes('Bot.')
       const bot =
         Number(det.unidades_totales_descontar) ||
-        (det.tipo_venta === 'paquete' || det.tipo_venta === 'bono_promocion'
+        (det.tipo_venta === 'paquete' ||
+        (det.tipo_venta === 'bono_promocion' && !esBonoBot)
           ? (Number(det.cantidad) || 0) * unidPorPaq
           : Number(det.cantidad) || 0)
 

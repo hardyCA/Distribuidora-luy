@@ -53,6 +53,7 @@ import {
   calcularResumenCarritoIntegral,
   obtenerGrupoSurtido,
   obtenerTipoBeneficio,
+  formatearResumenReglasBonificacion,
 } from '../utils/surtidoHelper'
 
 export default function PreventaPage() {
@@ -96,6 +97,8 @@ export default function PreventaPage() {
   const [cantidadesPorProducto, setCantidadesPorProducto] = useState({})
   // Paquetes surtidos por grupo: { [grupo_surtido]: { paquetes: number, botellasPorProducto: { [prod_id]: number } } }
   const [paquetesSurtidos, setPaquetesSurtidos] = useState({})
+  // Elección del sabor/bebida para bonificaciones gratis: { [clave_bono]: { productoId } | { reparto } }
+  const [eleccionesBono, setEleccionesBono] = useState({})
   const [grupoSurtidoModal, setGrupoSurtidoModal] = useState(null)
 
   // Bottom sheet del carrito en móvil
@@ -292,7 +295,16 @@ export default function PreventaPage() {
   const limpiarCarrito = () => {
     setCantidadesPorProducto({})
     setPaquetesSurtidos({})
+    setEleccionesBono({})
     setErrorPedido('')
+  }
+
+  const cambiarSaborBono = (claveBono, nuevaEleccion) => {
+    if (!claveBono) return
+    setEleccionesBono((prev) => ({
+      ...prev,
+      [claveBono]: nuevaEleccion,
+    }))
   }
 
   // Quitar una línea específica directamente desde el resumen del carrito
@@ -334,8 +346,9 @@ export default function PreventaPage() {
         productos,
         cantidadesPorProducto,
         paquetesSurtidos,
+        eleccionesBono,
       }),
-    [productos, cantidadesPorProducto, paquetesSurtidos]
+    [productos, cantidadesPorProducto, paquetesSurtidos, eleccionesBono]
   )
 
   // Crear nueva tienda desde el mismo módulo de preventa
@@ -502,6 +515,7 @@ export default function PreventaPage() {
       setPedidoCompletado(datosCompletados)
       setCantidadesPorProducto({})
       setPaquetesSurtidos({})
+      setEleccionesBono({})
       setMarcaFiltro(null)
       setBusquedaProd('')
       setCarritoMovilAbierto(false)
@@ -859,15 +873,12 @@ export default function PreventaPage() {
                   ? Number(prod.precio_paquete_mayor)
                   : Number(prod.precio_paquete_menor)
 
-                const paquetesGratisProd =
-                  esBonificacion && bonifCompra > 0
-                    ? Math.floor(cantActual.paquetes / bonifCompra) *
-                      bonifRegalo
-                    : 0
-                const faltanParaBonif =
-                  esBonificacion && bonifCompra > 0
-                    ? bonifCompra - (cantActual.paquetes % bonifCompra)
-                    : 0
+                const infoBonoActual =
+                  resumenCarrito.estadoBonoPorProducto?.[prod.id] || null
+                const paquetesBonoMarca = infoBonoActual?.paquetesGrupo || 0
+                const paquetesGratisProd = infoBonoActual?.paquetesGratis || 0
+                const botellasGratisProd = infoBonoActual?.botellasGratis || 0
+                const avisoProximoBono = infoBonoActual?.avisoProximo || null
 
                 const subtotalProducto =
                   cantActual.paquetes * precioPaqActivo +
@@ -987,8 +998,8 @@ export default function PreventaPage() {
                                   <span className="text-[11px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">
                                     Promo
                                   </span>
-                                  <span className="font-extrabold text-amber-700 dark:text-amber-400 whitespace-nowrap">
-                                    {bonifCompra}+{bonifRegalo} Gratis
+                                  <span className="font-extrabold text-amber-700 dark:text-amber-400 text-right">
+                                    {formatearResumenReglasBonificacion(prod, true)}
                                   </span>
                                 </>
                               ) : (
@@ -1014,18 +1025,34 @@ export default function PreventaPage() {
                     </div>
 
                     {/* Aviso inteligente SOLO cuando el usuario ya está agregando paquetes (Cero ruido cuando está en 0) */}
-                    {(paquetesGrupoTotal > 0 || cantActual.paquetes > 0) && (
-                      <div className="mt-2.5 text-[11px] flex items-center justify-between gap-2 px-1">
+                    {(paquetesGrupoTotal > 0 ||
+                      paquetesBonoMarca > 0 ||
+                      cantActual.paquetes > 0) && (
+                      <div className="mt-2.5 text-[11px] flex flex-wrap items-center justify-between gap-1.5 px-1">
                         {esBonificacion ? (
-                          paquetesGratisProd > 0 ? (
+                          paquetesGratisProd > 0 || botellasGratisProd > 0 ? (
                             <span className="inline-flex items-center gap-1 font-bold text-emerald-700">
-                              <Sparkles className="w-3 h-3" />+{paquetesGratisProd} Paq. Gratis incluido (Bs 0)
+                              <Sparkles className="w-3 h-3 shrink-0" />
+                              <span>
+                                Bono activo:{' '}
+                                {[
+                                  paquetesGratisProd > 0
+                                    ? `+${paquetesGratisProd} Paq`
+                                    : '',
+                                  botellasGratisProd > 0
+                                    ? `+${botellasGratisProd} Bot`
+                                    : '',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' y ')}{' '}
+                                gratis (elige sabor en Tu Pedido)
+                              </span>
                             </span>
-                          ) : (
+                          ) : avisoProximoBono ? (
                             <span className="font-medium text-amber-800">
-                              Agrega {faltanParaBonif} paq. más para +{bonifRegalo} gratis
+                              {avisoProximoBono}
                             </span>
-                          )
+                          ) : null
                         ) : !esFijo ? (
                           aplicaMayorista ? (
                             <span className="inline-flex items-center gap-1 font-bold text-emerald-700">
@@ -1228,6 +1255,9 @@ export default function PreventaPage() {
                   {/* Tabla limpia y directa del Pedido */}
                   <OrderSummaryTable
                     detalles={resumenCarrito.detalles}
+                    productosDisponibles={productos}
+                    eleccionesBono={eleccionesBono}
+                    onCambiarSaborBono={cambiarSaborBono}
                     onCambiarCantidad={actualizarCantidad}
                     onQuitarLinea={quitarLineaDelCarrito}
                     onEditarSurtido={(grp) => setGrupoSurtidoModal(grp)}
@@ -1359,6 +1389,9 @@ export default function PreventaPage() {
 
             <OrderSummaryTable
               detalles={resumenCarrito.detalles}
+              productosDisponibles={productos}
+              eleccionesBono={eleccionesBono}
+              onCambiarSaborBono={cambiarSaborBono}
               onCambiarCantidad={actualizarCantidad}
               onQuitarLinea={quitarLineaDelCarrito}
               onEditarSurtido={(grp) => {

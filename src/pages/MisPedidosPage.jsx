@@ -40,6 +40,10 @@ import {
 } from '../utils/pdfGenerator'
 import { useRole } from '../context/RoleContext'
 import PaginationBar from '../components/PaginationBar'
+import {
+  esBonoEnBotellas,
+  calcularResumenCargaFisicaDetalles,
+} from '../utils/surtidoHelper'
 
 const TAMANO_PAGINA_PEDIDOS = 16
 
@@ -873,22 +877,33 @@ export default function MisPedidosPage() {
                     </div>
                   </div>
 
-                  {/* Tienda / Cliente */}
-                  <div>
-                    <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                      {clienteObj.nombre}
-                    </h2>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      {clienteObj.direccion || 'Sin referencia'} ·{' '}
-                      {vendedorNombre}
-                    </p>
+                  {/* Tienda / Cliente + Carga Total Física */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h2 className="text-base font-bold text-slate-900 dark:text-white truncate">
+                        {clienteObj.nombre}
+                      </h2>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                        {clienteObj.direccion || 'Sin referencia'} ·{' '}
+                        {vendedorNombre}
+                      </p>
+                    </div>
+                    <span className="shrink-0 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-white/[0.06] text-[11px] font-bold text-slate-700 dark:text-slate-200 tabular-nums">
+                      Carga: {calcularResumenCargaFisicaDetalles(detalles).textoCorto}
+                    </span>
                   </div>
 
                   {/* Ítems del Pedido */}
                   <div className="p-3 rounded-xl bg-slate-50 dark:bg-white/[0.03] border border-slate-200/70 dark:border-white/[0.06] space-y-1.5 max-h-36 overflow-y-auto tabular-nums">
                     {detalles.map((d, i) => {
-                      const prodNombre =
+                      const prodBase =
                         d.producto_nombre || d.productos?.nombre || 'Bebida'
+                      const prodSabor = d.producto_sabor || d.productos?.sabor || ''
+                      const prodNombre =
+                        prodSabor &&
+                        !prodBase.toLowerCase().includes(prodSabor.toLowerCase())
+                          ? `${prodBase} (${prodSabor})`
+                          : prodBase
                       const unidPaq =
                         d.unidades_por_paquete ||
                         d.productos?.unidades_por_paquete ||
@@ -896,6 +911,7 @@ export default function MisPedidosPage() {
                       const esBono =
                         d.tipo_venta === 'bono_promocion' ||
                         d.tipo_venta === 'bono_regalo'
+                      const bonoEnBotellas = esBono && esBonoEnBotellas(d)
                       return (
                         <div
                           key={d.id || i}
@@ -906,7 +922,12 @@ export default function MisPedidosPage() {
                           }`}
                         >
                           <span className="truncate pr-2">
-                            <strong>{d.cantidad}x</strong> {prodNombre} (
+                            <strong>
+                              {esBono
+                                ? `+${d.cantidad} ${bonoEnBotellas ? 'Bot' : 'Paq'}`
+                                : `${d.cantidad}x`}
+                            </strong>{' '}
+                            {prodNombre} (
                             {d.tipo_venta === 'paquete'
                               ? `Paq. x${unidPaq}`
                               : d.tipo_venta === 'paquete_surtido'

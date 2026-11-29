@@ -1,5 +1,9 @@
 import { jsPDF } from 'jspdf'
 import autoTable from 'jspdf-autotable'
+import {
+  esBonoEnBotellas,
+  calcularResumenCargaFisicaDetalles,
+} from './surtidoHelper'
 
 /**
  * Construye el documento jsPDF para Cotización, Nota de Preventa, Nota de Entrega (Día 2) o Venta Directa POS
@@ -131,14 +135,13 @@ export function construirDocumentoPDF(venta, cliente, detalles, vendedorNombre =
     } else if (esSurtido) {
       formatoTexto = item.nota_surtido || `Paquete Surtido (x${unidPaq})`
     } else if (esBonoPromo) {
-      formatoTexto = `BONIFICACIÓN GRATIS (Paq. x${unidPaq})`
+      formatoTexto = esBonoEnBotellas(item)
+        ? 'BONIFICACIÓN GRATIS (Botellas)'
+        : `BONIFICACIÓN GRATIS (Paq. x${unidPaq})`
     } else if (esBonoRegalo) {
-      const botDescontadas =
-        Number(item.unidades_totales_descontar) || Number(item.cantidad)
-      formatoTexto =
-        botDescontadas > Number(item.cantidad)
-          ? `BONO REGALO (Paq. x${unidPaq})`
-          : 'BONO REGALO (Sueltas)'
+      formatoTexto = esBonoEnBotellas(item)
+        ? 'BONO REGALO (Botellas)'
+        : `BONO REGALO (Paq. x${unidPaq})`
     }
 
     const etiquetaEscala = esBonoPromo
@@ -356,6 +359,9 @@ export function generarUrlWhatsAppPedido(
     const unidPaq =
       d.unidades_por_paquete || d.productos?.unidades_por_paquete || 6
     if (d.tipo_venta === 'bono_promocion') {
+      if (esBonoEnBotellas(d)) {
+        return `🎁 *+${d.cantidad} Bot. Gratis* ${nombre} (Bonificación Gratis) = *Bs 0.00*`
+      }
       return `🎁 *+${d.cantidad} Paq. Gratis* ${nombre} (Bonificación Gratis — ${d.unidades_totales_descontar} bot.) = *Bs 0.00*`
     }
     if (d.tipo_venta === 'bono_regalo') {
@@ -383,11 +389,14 @@ export function generarUrlWhatsAppPedido(
       ]
     : []
 
+  const cargaResumen = calcularResumenCargaFisicaDetalles(detalles || [])
+
   const mensaje = [
     titulo,
     `*Folio:* ${codigo}`,
     `*Cliente:* ${cliente?.nombre || 'Cliente Mostrador'}`,
     `*Responsable:* ${vendedorNombre}`,
+    `*Carga total a entregar:* ${cargaResumen.textoCorto}`,
     '────────────────────',
     ...lineasItems,
     '────────────────────',

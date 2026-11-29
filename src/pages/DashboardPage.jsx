@@ -39,6 +39,7 @@ import {
 import { useRole } from '../context/RoleContext'
 import { ROLES_INFO } from '../config/navigation'
 import { exportarReporteDashboardPDF } from '../utils/pdfGenerator'
+import { esBonoEnBotellas } from '../utils/surtidoHelper'
 import BottleVisual from '../components/BottleVisual'
 import PaginationBar from '../components/PaginationBar'
 
@@ -297,7 +298,8 @@ export default function DashboardPage() {
 
       const botellas =
         Number(det.unidades_totales_descontar) ||
-        (det.tipo_venta === 'paquete' || det.tipo_venta === 'bono_promocion'
+        (det.tipo_venta === 'paquete' ||
+        (det.tipo_venta === 'bono_promocion' && !esBonoEnBotellas(det))
           ? (Number(det.cantidad) || 0) * unidPaq
           : Number(det.cantidad) || 0)
 

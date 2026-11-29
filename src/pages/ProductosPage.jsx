@@ -29,9 +29,16 @@ import {
   guardarLogoMarcaRespaldo,
   renombrarLogoMarcaRespaldo,
   enriquecerMarcasConLogo,
+  enriquecerProductosConCosto,
+  guardarReglasBonificacionRespaldo,
+  normalizarListaReglasBonificacion,
 } from '../lib/supabase'
 import { useRole } from '../context/RoleContext'
 import { formatearStock } from '../utils/stock'
+import {
+  obtenerReglasBonificacion,
+  formatearResumenReglasBonificacion,
+} from '../utils/surtidoHelper'
 import { quitarFondoEnNavegador } from '../utils/imageProcessor'
 import BottleVisual from '../components/BottleVisual'
 import PaginationBar from '../components/PaginationBar'
@@ -50,8 +57,12 @@ const FORM_INICIAL = {
   precio_paquete_mayor: '',
   min_paquetes_mayor: 5,
   tipo_beneficio_mayor: 'precio_mayor', // 'precio_mayor' | 'bonificacion' | 'ninguno'
-  bonif_compra_paquetes: 5,
+  bonif_compra_paquetes: 10,
   bonif_regalo_paquetes: 2,
+  reglas_bonificacion: [
+    { compra_paquetes: 10, regalo_cantidad: 2, regalo_formato: 'paquete' },
+  ],
+  aplicar_bonif_toda_marca: false,
   permite_surtido: false,
   grupo_surtido: '',
   imagen_url: '',
@@ -137,8 +148,11 @@ export default function ProductosPage() {
       if (resUbic.error) throw resUbic.error
       if (resInv.error) throw resInv.error
 
-      const marcasConLogo = await enriquecerMarcasConLogo(resMarcas.data || [])
-      setProductos(resProd.data || [])
+      const [prodsEnriquecidos, marcasConLogo] = await Promise.all([
+        enriquecerProductosConCosto(resProd.data || [], true),
+        enriquecerMarcasConLogo(resMarcas.data || []),
+      ])
+      setProductos(prodsEnriquecidos)
       setMarcasTabla(marcasConLogo)
       setMapaLogosMarcas(mapaLogos || {})
       setUbicaciones(resUbic.data || [])
@@ -608,9 +622,29 @@ export default function ProductosPage() {
         : marcaSeleccionada && marcaSeleccionada !== 'TODAS'
         ? marcaSeleccionada
         : marcasTabla.find((m) => m.activo !== false)?.nombre || ''
+
+    // Si en esa marca ya existe una bebida con bonificación gratis, heredar sus reglas por comodidad
+    const prodRefBonif = productos.find(
+      (p) =>
+        marcaContexto &&
+        (p.marca || '').trim().toLowerCase() === marcaContexto.toLowerCase() &&
+        p.tipo_beneficio_mayor === 'bonificacion'
+    )
+    const reglasHeredadas = prodRefBonif
+      ? obtenerReglasBonificacion(prodRefBonif)
+      : FORM_INICIAL.reglas_bonificacion
+
     setFormData({
       ...FORM_INICIAL,
       marca: marcaContexto,
+      tipo_beneficio_mayor: prodRefBonif
+        ? 'bonificacion'
+        : FORM_INICIAL.tipo_beneficio_mayor,
+      reglas_bonificacion:
+        reglasHeredadas.length > 0
+          ? reglasHeredadas.map((r) => ({ ...r }))
+          : [{ compra_paquetes: 10, regalo_cantidad: 2, regalo_formato: 'paquete' }],
+      aplicar_bonif_toda_marca: false,
     })
     setMostrarNuevaMarcaInline(false)
     setNombreNuevaMarcaInline('')
@@ -627,6 +661,10 @@ export default function ProductosPage() {
       prod.tipo_beneficio_mayor === 'ninguno'
         ? prod.tipo_beneficio_mayor
         : 'precio_mayor'
+
+    const reglasExistentes =
+      tipoBeneficio === 'bonificacion' ? obtenerReglasBonificacion(prod) : []
+
     setFormData({
       nombre: prod.nombre || '',
       marca: prod.marca || '',
@@ -637,8 +675,19 @@ export default function ProductosPage() {
       precio_paquete_mayor: prod.precio_paquete_mayor ?? '',
       min_paquetes_mayor: prod.min_paquetes_mayor ?? 5,
       tipo_beneficio_mayor: tipoBeneficio,
-      bonif_compra_paquetes: prod.bonif_compra_paquetes || 5,
+      bonif_compra_paquetes: prod.bonif_compra_paquetes || 10,
       bonif_regalo_paquetes: prod.bonif_regalo_paquetes || 2,
+      reglas_bonificacion:
+        reglasExistentes.length > 0
+          ? reglasExistentes.map((r) => ({ ...r }))
+          : [
+              {
+                compra_paquetes: prod.bonif_compra_paquetes || 10,
+                regalo_cantidad: prod.bonif_regalo_paquetes || 2,
+                regalo_formato: 'paquete',
+              },
+            ],
+      aplicar_bonif_toda_marca: false,
       permite_surtido: Boolean(prod.permite_surtido),
       grupo_surtido: prod.grupo_surtido || '',
       imagen_url: prod.imagen_url || '',
@@ -747,6 +796,7 @@ export default function ProductosPage() {
       let minPaqMayorFinal = 1
       let bonifCompraFinal = 0
       let bonifRegaloFinal = 0
+      let reglasBonifFinales = []
 
       if (tipoBeneficio === 'precio_mayor') {
         precioMayorFinal =
@@ -757,14 +807,18 @@ export default function ProductosPage() {
         )
       } else if (tipoBeneficio === 'bonificacion') {
         precioMayorFinal = precioMenorNum
-        bonifCompraFinal = Math.max(
-          1,
-          parseInt(formData.bonif_compra_paquetes, 10) || 5
+        reglasBonifFinales = normalizarListaReglasBonificacion(
+          formData.reglas_bonificacion
         )
-        bonifRegaloFinal = Math.max(
-          1,
-          parseInt(formData.bonif_regalo_paquetes, 10) || 1
-        )
+        if (reglasBonifFinales.length === 0) {
+          setErrorModal(
+            'Ingresa al menos una regla válida de bonificación (ej. Comprando 10 paq -> Gratis 2).'
+          )
+          setGuardando(false)
+          return
+        }
+        bonifCompraFinal = reglasBonifFinales[0].compra_paquetes
+        bonifRegaloFinal = reglasBonifFinales[0].regalo_cantidad
         minPaqMayorFinal = bonifCompraFinal
       }
 
@@ -792,6 +846,8 @@ export default function ProductosPage() {
         activo: Boolean(formData.activo),
       }
 
+      let idProductoGuardado = productoEditando?.id || null
+
       if (productoEditando) {
         const { error } = await supabase
           .from('productos')
@@ -799,8 +855,48 @@ export default function ProductosPage() {
           .eq('id', productoEditando.id)
         if (error) throw error
       } else {
-        const { error } = await supabase.from('productos').insert([payload])
+        const { data: creado, error } = await supabase
+          .from('productos')
+          .insert([payload])
+          .select('id')
+          .single()
         if (error) throw error
+        idProductoGuardado = creado?.id || null
+      }
+
+      // Sincronizar reglas de bonificación (Paquetes o Botellas, 1 o más escalas)
+      if (tipoBeneficio === 'bonificacion') {
+        let idsObjetivo = idProductoGuardado ? [idProductoGuardado] : []
+        if (formData.aplicar_bonif_toda_marca) {
+          const otrosIdsMarca = productos
+            .filter(
+              (p) =>
+                (p.marca || '').trim().toLowerCase() ===
+                marcaFinal.toLowerCase()
+            )
+            .map((p) => p.id)
+          idsObjetivo = Array.from(new Set([...idsObjetivo, ...otrosIdsMarca]))
+
+          if (otrosIdsMarca.length > 0) {
+            await supabase
+              .from('productos')
+              .update({
+                tipo_beneficio_mayor: 'bonificacion',
+                bonif_compra_paquetes: bonifCompraFinal,
+                bonif_regalo_paquetes: bonifRegaloFinal,
+              })
+              .in('id', otrosIdsMarca)
+          }
+        }
+        await guardarReglasBonificacionRespaldo({
+          productoIds: idsObjetivo,
+          reglas: reglasBonifFinales,
+        })
+      } else if (idProductoGuardado) {
+        await guardarReglasBonificacionRespaldo({
+          productoIds: [idProductoGuardado],
+          reglas: [],
+        })
       }
 
       setModalAbierto(false)
@@ -1190,8 +1286,8 @@ export default function ProductosPage() {
                               <span className="text-[11px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">
                                 Promo
                               </span>
-                              <span className="font-extrabold text-amber-700 dark:text-amber-400 whitespace-nowrap">
-                                {bonifCompra}+{bonifRegalo} Gratis
+                              <span className="font-extrabold text-amber-700 dark:text-amber-400 text-right">
+                                {formatearResumenReglasBonificacion(prod, true)}
                               </span>
                             </>
                           ) : (
@@ -1365,7 +1461,7 @@ export default function ProductosPage() {
                           <span className="text-xs text-slate-400">Fijo</span>
                         ) : esBonificacion ? (
                           <span className="font-bold text-amber-700 dark:text-amber-400">
-                            {bonifCompra} + {bonifRegalo} Gratis
+                            {formatearResumenReglasBonificacion(prod, false)}
                           </span>
                         ) : (
                           <div>
@@ -2192,10 +2288,21 @@ export default function ProductosPage() {
                     <button
                       type="button"
                       onClick={() =>
-                        setFormData({
-                          ...formData,
+                        setFormData((prev) => ({
+                          ...prev,
                           tipo_beneficio_mayor: 'bonificacion',
-                        })
+                          reglas_bonificacion:
+                            Array.isArray(prev.reglas_bonificacion) &&
+                            prev.reglas_bonificacion.length > 0
+                              ? prev.reglas_bonificacion
+                              : [
+                                  {
+                                    compra_paquetes: 10,
+                                    regalo_cantidad: 2,
+                                    regalo_formato: 'paquete',
+                                  },
+                                ],
+                        }))
                       }
                       className={`py-2 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
                         formData.tipo_beneficio_mayor === 'bonificacion'
@@ -2203,7 +2310,7 @@ export default function ProductosPage() {
                           : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
                       }`}
                     >
-                      Paquetes Gratis
+                      Bonificación Gratis
                     </button>
 
                     <button
@@ -2282,51 +2389,175 @@ export default function ProductosPage() {
                     </div>
                   )}
 
-                  {/* Opción B: Bonificación en Paquetes Gratis */}
+                  {/* Opción B: Bonificación Configurable (Paquetes o Botellas + Múltiples Reglas) */}
                   {formData.tipo_beneficio_mayor === 'bonificacion' && (
-                    <div className="grid grid-cols-2 gap-3 pt-1">
-                      <div>
-                        <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-                          Comprando (paquetes) *
-                        </label>
-                        <input
-                          type="number"
-                          min="1"
-                          required
-                          value={formData.bonif_compra_paquetes}
-                          onChange={(e) =>
+                    <div className="space-y-2.5 pt-1">
+                      {(formData.reglas_bonificacion || []).map(
+                        (regla, idxRegla) => (
+                          <div
+                            key={idxRegla}
+                            className="grid grid-cols-12 gap-2 items-end p-2.5 rounded-xl bg-slate-50/80 dark:bg-[#141822] border border-slate-200/80 dark:border-white/[0.08]"
+                          >
+                            <div className="col-span-4">
+                              <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
+                                Comprando (paq)
+                              </label>
+                              <input
+                                type="number"
+                                min="1"
+                                required
+                                value={regla.compra_paquetes}
+                                onChange={(e) => {
+                                  const nuevas = [
+                                    ...(formData.reglas_bonificacion || []),
+                                  ]
+                                  nuevas[idxRegla] = {
+                                    ...nuevas[idxRegla],
+                                    compra_paquetes: e.target.value,
+                                  }
+                                  setFormData({
+                                    ...formData,
+                                    reglas_bonificacion: nuevas,
+                                  })
+                                }}
+                                className="w-full h-9.5 px-2.5 rounded-lg bg-white dark:bg-[#1A1E29] border border-slate-200 dark:border-white/10 text-sm font-bold text-slate-900 dark:text-white focus:border-amber-500 focus:outline-none tabular-nums"
+                              />
+                            </div>
+
+                            <div className="col-span-3">
+                              <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
+                                Gratis
+                              </label>
+                              <input
+                                type="number"
+                                min="1"
+                                required
+                                value={regla.regalo_cantidad}
+                                onChange={(e) => {
+                                  const nuevas = [
+                                    ...(formData.reglas_bonificacion || []),
+                                  ]
+                                  nuevas[idxRegla] = {
+                                    ...nuevas[idxRegla],
+                                    regalo_cantidad: e.target.value,
+                                  }
+                                  setFormData({
+                                    ...formData,
+                                    reglas_bonificacion: nuevas,
+                                  })
+                                }}
+                                className="w-full h-9.5 px-2.5 rounded-lg bg-white dark:bg-[#1A1E29] border border-amber-300 dark:border-amber-500/40 text-sm font-bold text-slate-900 dark:text-white focus:border-amber-500 focus:outline-none tabular-nums"
+                              />
+                            </div>
+
+                            <div
+                              className={
+                                (formData.reglas_bonificacion || []).length > 1
+                                  ? 'col-span-4'
+                                  : 'col-span-5'
+                              }
+                            >
+                              <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
+                                Tipo de regalo
+                              </label>
+                              <select
+                                value={regla.regalo_formato || 'paquete'}
+                                onChange={(e) => {
+                                  const nuevas = [
+                                    ...(formData.reglas_bonificacion || []),
+                                  ]
+                                  nuevas[idxRegla] = {
+                                    ...nuevas[idxRegla],
+                                    regalo_formato: e.target.value,
+                                  }
+                                  setFormData({
+                                    ...formData,
+                                    reglas_bonificacion: nuevas,
+                                  })
+                                }}
+                                className="w-full h-9.5 px-2 rounded-lg bg-white dark:bg-[#1A1E29] border border-amber-300 dark:border-amber-500/40 text-xs sm:text-sm font-bold text-slate-900 dark:text-white focus:border-amber-500 focus:outline-none cursor-pointer"
+                              >
+                                <option value="paquete">Paquetes</option>
+                                <option value="botella">Botellas</option>
+                              </select>
+                            </div>
+
+                            {(formData.reglas_bonificacion || []).length > 1 && (
+                              <div className="col-span-1 flex justify-end pb-1">
+                                <button
+                                  type="button"
+                                  title="Quitar regla"
+                                  onClick={() => {
+                                    const nuevas = (
+                                      formData.reglas_bonificacion || []
+                                    ).filter((_, i) => i !== idxRegla)
+                                    setFormData({
+                                      ...formData,
+                                      reglas_bonificacion: nuevas,
+                                    })
+                                  }}
+                                  className="w-7 h-7 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 flex items-center justify-center transition cursor-pointer"
+                                >
+                                  <X size={14} />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const actuales = formData.reglas_bonificacion || []
+                            const maxCompra = actuales.reduce(
+                              (m, r) =>
+                                Math.max(m, parseInt(r.compra_paquetes, 10) || 0),
+                              0
+                            )
                             setFormData({
                               ...formData,
-                              bonif_compra_paquetes: e.target.value,
+                              reglas_bonificacion: [
+                                ...actuales,
+                                {
+                                  compra_paquetes: maxCompra >= 10 ? maxCompra + 10 : 20,
+                                  regalo_cantidad: 1,
+                                  regalo_formato: 'paquete',
+                                },
+                              ],
                             })
-                          }
-                          className="w-full h-10 px-3 rounded-lg bg-slate-50 dark:bg-[#1A1E29] border border-slate-200 dark:border-white/10 text-sm font-bold text-slate-900 dark:text-white focus:border-amber-500 focus:outline-none tabular-nums"
-                        />
+                          }}
+                          className="text-xs font-bold text-amber-600 dark:text-amber-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Plus size={13} className="stroke-[2.5]" />
+                          <span>Agregar otra regla</span>
+                        </button>
+
+                        {formData.marca && (
+                          <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(formData.aplicar_bonif_toda_marca)}
+                              onChange={(e) =>
+                                setFormData({
+                                  ...formData,
+                                  aplicar_bonif_toda_marca: e.target.checked,
+                                })
+                              }
+                              className="rounded border-slate-300 text-amber-500 focus:ring-amber-500"
+                            />
+                            <span>
+                              Aplicar también a toda la marca{' '}
+                              <strong>{formData.marca}</strong>
+                            </span>
+                          </label>
+                        )}
                       </div>
 
-                      <div>
-                        <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-                          Recibe GRATIS (paquetes) *
-                        </label>
-                        <input
-                          type="number"
-                          min="1"
-                          required
-                          value={formData.bonif_regalo_paquetes}
-                          onChange={(e) =>
-                            setFormData({
-                              ...formData,
-                              bonif_regalo_paquetes: e.target.value,
-                            })
-                          }
-                          className="w-full h-10 px-3 rounded-lg bg-slate-50 dark:bg-[#1A1E29] border border-amber-300 dark:border-amber-500/40 text-sm font-bold text-slate-900 dark:text-white focus:border-amber-500 focus:outline-none tabular-nums"
-                        />
-                      </div>
-
-                      <div className="col-span-2 text-[11px] text-amber-700 dark:text-amber-400 font-medium">
-                        ✓ Por cada {formData.bonif_compra_paquetes || 5} paquetes
-                        se agregan +{formData.bonif_regalo_paquetes || 2} paquetes
-                        a Bs 0 automáticamente.
+                      <div className="text-[11px] text-amber-700 dark:text-amber-400 font-medium leading-relaxed">
+                        ✓ En Preventa y Caja se sumarán los paquetes y el vendedor podrá{' '}
+                        <strong>elegir qué sabor entregar gratis</strong> a Bs 0.
                       </div>
                     </div>
                   )}

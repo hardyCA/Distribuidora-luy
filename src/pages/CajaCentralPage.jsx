@@ -42,6 +42,7 @@ import {
   calcularResumenCarritoIntegral,
   obtenerGrupoSurtido,
   obtenerTipoBeneficio,
+  formatearResumenReglasBonificacion,
 } from '../utils/surtidoHelper'
 import {
   generarYCompartirPDF,
@@ -74,6 +75,7 @@ export default function CajaCentralPage() {
   const [carritoPos, setCarritoPos] = useState({})
   // Paquetes surtidos por grupo en POS
   const [paquetesSurtidosPos, setPaquetesSurtidosPos] = useState({})
+  const [eleccionesBonoPos, setEleccionesBonoPos] = useState({})
   const [grupoSurtidoModalPos, setGrupoSurtidoModalPos] = useState(null)
 
   // Método de pago integrado en la misma ventana del POS
@@ -333,6 +335,15 @@ export default function CajaCentralPage() {
     }
   }
 
+  const cambiarSaborBonoPos = (claveBono, nuevaEleccion) => {
+    if (!claveBono) return
+    setErrorPos('')
+    setEleccionesBonoPos((prev) => ({
+      ...prev,
+      [claveBono]: nuevaEleccion,
+    }))
+  }
+
   // Cálculo automático del carrito con escalas mayorista/bonificación/surtidos y validación de stock en Tienda Central
   const resumenPos = useMemo(
     () =>
@@ -340,9 +351,10 @@ export default function CajaCentralPage() {
         productos,
         cantidadesPorProducto: carritoPos,
         paquetesSurtidos: paquetesSurtidosPos,
+        eleccionesBono: eleccionesBonoPos,
         stockCentralMap,
       }),
-    [productos, carritoPos, paquetesSurtidosPos, stockCentralMap]
+    [productos, carritoPos, paquetesSurtidosPos, eleccionesBonoPos, stockCentralMap]
   )
 
   // Sincronizar montos de Efectivo y QR automáticamente cuando cambia el Total o el Método de Pago
@@ -514,6 +526,7 @@ export default function CajaCentralPage() {
 
       setCarritoPos({})
       setPaquetesSurtidosPos({})
+      setEleccionesBonoPos({})
       setMarcaFiltro(null)
       setBusquedaProd('')
       await cargarDatosPOS()
@@ -809,14 +822,11 @@ export default function CajaCentralPage() {
                 tipoBeneficio === 'precio_mayor' &&
                 paquetesGrupoTotal >= minMayor
 
-              const paquetesGratisProd =
-                esBonificacion && bonifCompra > 0
-                  ? Math.floor(cant.paquetes / bonifCompra) * bonifRegalo
-                  : 0
-              const faltanParaBonif =
-                esBonificacion && bonifCompra > 0
-                  ? bonifCompra - (cant.paquetes % bonifCompra)
-                  : 0
+              const infoBonoPos =
+                resumenPos.estadoBonoPorProducto?.[prod.id] || null
+              const paquetesGratisProd = infoBonoPos?.paquetesGratis || 0
+              const botellasGratisProd = infoBonoPos?.botellasGratis || 0
+              const avisoProximoBonoPos = infoBonoPos?.avisoProximo || null
 
               const botellasEnSurtido = grupoSurtidoProd
                 ? Number(
@@ -924,8 +934,8 @@ export default function CajaCentralPage() {
                                 <span className="text-[11px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">
                                   Bonificación
                                 </span>
-                                <span className="font-extrabold text-amber-700 dark:text-amber-400 whitespace-nowrap">
-                                  {bonifCompra}+{bonifRegalo} Gratis
+                                <span className="font-extrabold text-amber-700 dark:text-amber-400 text-right">
+                                  {formatearResumenReglasBonificacion(prod, true)}
                                 </span>
                               </>
                             ) : (
@@ -983,18 +993,27 @@ export default function CajaCentralPage() {
 
                   {/* Aviso de bonificación o escala mayorista */}
                   {esBonificacion ? (
-                    paquetesGratisProd > 0 ? (
-                      <div className="mt-2 text-[11px] font-extrabold text-amber-800 flex items-center gap-1">
-                        <Sparkles className="w-3 h-3 text-amber-600" />
+                    paquetesGratisProd > 0 || botellasGratisProd > 0 ? (
+                      <div className="mt-2 text-[11px] font-extrabold text-emerald-700 flex items-center gap-1">
+                        <Sparkles className="w-3 h-3 text-emerald-600 shrink-0" />
                         <span>
-                          +{paquetesGratisProd} Paq. Gratis por bonificación (Bs
-                          0)
+                          Bono activo:{' '}
+                          {[
+                            paquetesGratisProd > 0
+                              ? `+${paquetesGratisProd} Paq`
+                              : '',
+                            botellasGratisProd > 0
+                              ? `+${botellasGratisProd} Bot`
+                              : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' y ')}{' '}
+                          gratis (elige sabor en Ticket)
                         </span>
                       </div>
-                    ) : cant.paquetes > 0 ? (
+                    ) : avisoProximoBonoPos ? (
                       <div className="mt-2 text-[11px] font-semibold text-amber-800">
-                        Falta {faltanParaBonif} paq. para recibir +
-                        {bonifRegalo} paq. gratis
+                        {avisoProximoBonoPos}
                       </div>
                     ) : null
                   ) : (
@@ -1166,6 +1185,7 @@ export default function CajaCentralPage() {
                   onClick={() => {
                     setCarritoPos({})
                     setPaquetesSurtidosPos({})
+                    setEleccionesBonoPos({})
                   }}
                   className="text-xs text-slate-300 hover:text-red-300 flex items-center gap-1 cursor-pointer"
                 >
@@ -1196,6 +1216,9 @@ export default function CajaCentralPage() {
                   {/* Tabla limpia y directa del Ticket de Caja */}
                   <OrderSummaryTable
                     detalles={resumenPos.detalles}
+                    productosDisponibles={productos}
+                    eleccionesBono={eleccionesBonoPos}
+                    onCambiarSaborBono={cambiarSaborBonoPos}
                     onCambiarCantidad={actualizarCantidadPos}
                     onQuitarLinea={quitarLineaDelTicketPos}
                     onEditarSurtido={(grp) => setGrupoSurtidoModalPos(grp)}

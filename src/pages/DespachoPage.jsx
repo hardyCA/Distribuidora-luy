@@ -43,6 +43,10 @@ import {
 } from '../lib/supabase'
 import { useRole } from '../context/RoleContext'
 import { formatearStock } from '../utils/stock'
+import {
+  esBonoEnBotellas,
+  calcularResumenCargaFisicaDetalles,
+} from '../utils/surtidoHelper'
 import BottleVisual from '../components/BottleVisual'
 import {
   generarYCompartirPDF,
@@ -464,26 +468,11 @@ export default function DespachoPage() {
       mapa[vendId].qrBs += Number(ped.monto_qr) || 0
       mapa[vendId].creditoBs += Number(ped.saldo_credito) || 0
 
-      ;(ped.venta_detalles || []).forEach((det) => {
-        const cant = Number(det.cantidad) || 0
-        if (
-          det.tipo_venta === 'paquete' ||
-          det.tipo_venta === 'bono_promocion'
-        ) {
-          mapa[vendId].paquetesaprox += cant
-        } else if (det.tipo_venta === 'paquete_surtido') {
-          const uPaq = Math.max(
-            1,
-            Number(det.productos?.unidades_por_paquete) || 6
-          )
-          const bot = Number(det.unidades_totales_descontar) || cant
-          mapa[vendId].paquetesaprox += Math.floor(bot / uPaq)
-          mapa[vendId].sueltasaprox += bot % uPaq
-        } else {
-          mapa[vendId].sueltasaprox +=
-            Number(det.unidades_totales_descontar) || cant
-        }
-      })
+      const cargaPed = calcularResumenCargaFisicaDetalles(
+        ped.venta_detalles || []
+      )
+      mapa[vendId].paquetesaprox += cargaPed.totalPaquetesFisicos
+      mapa[vendId].sueltasaprox += cargaPed.totalBotellasFisicas
     })
 
     return Object.values(mapa)
@@ -556,7 +545,8 @@ export default function DespachoPage() {
         const unidPorPaq = Number(prodCat.unidades_por_paquete) || 6
         const botellasLinea =
           Number(det.unidades_totales_descontar) ||
-          (det.tipo_venta === 'paquete' || det.tipo_venta === 'bono_promocion'
+          (det.tipo_venta === 'paquete' ||
+          (det.tipo_venta === 'bono_promocion' && !esBonoEnBotellas(det))
             ? Number(det.cantidad) * unidPorPaq
             : Number(det.cantidad))
 
@@ -1787,6 +1777,8 @@ export default function DespachoPage() {
                   const preventistaNombre =
                     ped.perfiles?.nombre || 'Preventista'
                   const detallesOriginales = ped.venta_detalles || []
+                  const resumenCargaCliente =
+                    calcularResumenCargaFisicaDetalles(detallesOriginales)
                   const lineasAgrupadas =
                     agruparLineasTienda(detallesOriginales)
                   const custodia = ped.info_custodia || {}
@@ -1856,6 +1848,9 @@ export default function DespachoPage() {
                             <div className="text-base sm:text-lg font-black text-amber-600 dark:text-amber-400 leading-tight">
                               {formatearBs(ped.total)}
                             </div>
+                            <div className="mt-0.5 inline-block px-2 py-0.5 rounded-md bg-slate-100 dark:bg-white/[0.06] text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                              Carga: {resumenCargaCliente.textoCorto}
+                            </div>
 
                             {(etapa === 'cobrado_preventista' ||
                               etapa === 'rendido_dueno') && (
@@ -1904,9 +1899,13 @@ export default function DespachoPage() {
                                 linea.cantidad
                               } Bot surt.`
                             } else if (esBonoPromo) {
-                              etiquetaCantidad = `+${linea.cantidad} Paq Gratis`
+                              etiquetaCantidad = esBonoEnBotellas(linea)
+                                ? `+${linea.cantidad} Bot Gratis`
+                                : `+${linea.cantidad} Paq Gratis`
                             } else if (esBonoManual) {
-                              etiquetaCantidad = `+${linea.unidades_totales_descontar} Bot Bono`
+                              etiquetaCantidad = esBonoEnBotellas(linea)
+                                ? `+${linea.unidades_totales_descontar} Bot Bono`
+                                : `+${linea.cantidad} Paq Bono`
                             } else {
                               etiquetaCantidad = `${linea.cantidad} Bot`
                             }
