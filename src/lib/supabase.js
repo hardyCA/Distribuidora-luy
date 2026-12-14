@@ -31,6 +31,7 @@ ALTER TABLE perfiles ADD COLUMN IF NOT EXISTS usuario_login TEXT;`
 const COSTOS_STORAGE_PATH = 'config/costos_productos.json'
 const COSTOS_LOCAL_KEY = 'bevflow_costos_productos_v1'
 const BONIF_LOCAL_KEY = 'bevflow_bonificaciones_productos_v1'
+const RUTAS_CLIENTES_LOCAL_KEY = 'bevflow_rutas_clientes_v1'
 
 /**
  * Convierte un nombre o usuario en un identificador limpio (ej. "Marco Rojas" -> "marco.rojas")
@@ -1032,6 +1033,202 @@ export async function enriquecerProductosConCosto(
       reglas_bonificacion: reglasBonificacion,
     }
   })
+}
+
+function leerRutasClientesLocal() {
+  if (typeof localStorage === 'undefined') return {}
+  try {
+    const raw = localStorage.getItem(RUTAS_CLIENTES_LOCAL_KEY)
+    return raw ? JSON.parse(raw) : {}
+  } catch {
+    return {}
+  }
+}
+
+function escribirRutasClientesLocal(mapa) {
+  if (typeof localStorage === 'undefined') return
+  try {
+    localStorage.setItem(RUTAS_CLIENTES_LOCAL_KEY, JSON.stringify(mapa || {}))
+  } catch {
+    // ignore
+  }
+}
+
+let _cacheRutasCliMemoria = null
+let _cacheRutasCliTimestamp = 0
+let _promesaRutasCliEnCurso = null
+const CACHE_RUTAS_CLI_TTL_MS = 60 * 1000
+
+export async function obtenerMapaRutasClientesRespaldo(forzarRecarga = false) {
+  const ahora = Date.now()
+  if (
+    !forzarRecarga &&
+    _cacheRutasCliMemoria &&
+    ahora - _cacheRutasCliTimestamp < CACHE_RUTAS_CLI_TTL_MS
+  ) {
+    return _cacheRutasCliMemoria
+  }
+
+  if (!forzarRecarga && _promesaRutasCliEnCurso) {
+    return _promesaRutasCliEnCurso
+  }
+
+  _promesaRutasCliEnCurso = (async () => {
+    const local = leerRutasClientesLocal()
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      _cacheRutasCliMemoria = local
+      _cacheRutasCliTimestamp = Date.now()
+      return local
+    }
+
+    try {
+      const { data: listaArchivos, error: errList } = await supabaseAdmin.storage
+        .from('productos')
+        .list('config', { limit: 30, search: 'rutas_clientes' })
+
+      const candidatos = (!errList && Array.isArray(listaArchivos) ? listaArchivos : [])
+        .map((f) => f?.name || '')
+        .filter(
+          (name) =>
+            name === 'rutas_clientes.json' ||
+            /^rutas_clientes_\d+\.json$/.test(name)
+        )
+        .sort((a, b) => {
+          const tsA = Number((a.match(/(\d+)/) || [])[1] || 0)
+          const tsB = Number((b.match(/(\d+)/) || [])[1] || 0)
+          return tsB - tsA
+        })
+
+      if (candidatos.length > 0) {
+        const rutaMasReciente = `config/${candidatos[0]}`
+        const { data, error } = await supabaseAdmin.storage
+          .from('productos')
+          .download(rutaMasReciente)
+        if (!error && data) {
+          const txt = await data.text()
+          const remoto = JSON.parse(txt || '{}')
+          const combinado = { ...local, ...remoto }
+          escribirRutasClientesLocal(combinado)
+          _cacheRutasCliMemoria = combinado
+          _cacheRutasCliTimestamp = Date.now()
+          return combinado
+        }
+      }
+    } catch {
+      // ignore offline
+    }
+
+    _cacheRutasCliMemoria = local
+    _cacheRutasCliTimestamp = Date.now()
+    return local
+  })()
+
+  try {
+    return await _promesaRutasCliEnCurso
+  } finally {
+    _promesaRutasCliEnCurso = null
+  }
+}
+
+export async function guardarAsignacionRutaCliente({
+  clienteId,
+  preventistaId = null,
+  preventistaNombre = '',
+}) {
+  if (!clienteId) return
+
+  // Si se asigna a un preventista con UUID real, sincronizar también `creado_por` en `clientes`
+  if (preventistaId && !String(preventistaId).startsWith('local-')) {
+    try {
+      await supabase
+        .from('clientes')
+        .update({ creado_por: preventistaId })
+        .eq('id', clienteId)
+    } catch {
+      // ignore offline
+    }
+  }
+
+  const actual = await obtenerMapaRutasClientesRespaldo(true)
+  const nuevoMapa = {
+    ...actual,
+    [clienteId]: {
+      preventista_id: preventistaId || null,
+      preventista_nombre: preventistaId ? preventistaNombre || '' : '',
+      actualizado_en: new Date().toISOString(),
+    },
+  }
+
+  escribirRutasClientesLocal(nuevoMapa)
+  _cacheRutasCliMemoria = nuevoMapa
+  _cacheRutasCliTimestamp = Date.now()
+
+  if (typeof navigator !== 'undefined' && navigator.onLine) {
+    try {
+      const nuevoNombre = `rutas_clientes_${Date.now()}.json`
+      const nuevaRuta = `config/${nuevoNombre}`
+      const blob = new Blob([JSON.stringify(nuevoMapa)], {
+        type: 'application/json',
+      })
+      const { error: upErr } = await supabaseAdmin.storage
+        .from('productos')
+        .upload(nuevaRuta, blob, {
+          upsert: true,
+          contentType: 'application/json',
+          cacheControl: '0',
+        })
+
+      if (!upErr) {
+        const { data: previos } = await supabaseAdmin.storage
+          .from('productos')
+          .list('config', { limit: 30, search: 'rutas_clientes' })
+        const obsoletos = (previos || [])
+          .map((f) => f?.name)
+          .filter(
+            (name) =>
+              name &&
+              name !== nuevoNombre &&
+              (name === 'rutas_clientes.json' ||
+                /^rutas_clientes_\d+\.json$/.test(name))
+          )
+          .map((name) => `config/${name}`)
+        if (obsoletos.length > 0) {
+          await supabaseAdmin.storage.from('productos').remove(obsoletos)
+        }
+      }
+    } catch {
+      // queda en localStorage si falla la red temporalmente
+    }
+  }
+}
+
+export function resolverPreventistaAsignadoCliente(
+  cliente,
+  mapaRutas = {},
+  mapaPerfiles = {}
+) {
+  if (!cliente) return null
+  const registro = mapaRutas?.[cliente.id]
+  if (registro !== undefined) {
+    if (!registro?.preventista_id) return null
+    const p = mapaPerfiles?.[registro.preventista_id]
+    return {
+      id: registro.preventista_id,
+      nombre: p?.nombre || registro.preventista_nombre || 'Preventista',
+    }
+  }
+
+  if (cliente.creado_por) {
+    const p = mapaPerfiles?.[cliente.creado_por] || cliente.perfiles
+    if (p && p.rol === 'preventista') {
+      return {
+        id: cliente.creado_por,
+        nombre: p.nombre || 'Preventista',
+      }
+    }
+  }
+
+  return null
 }
 
 /**

@@ -31,8 +31,17 @@ import {
   Pencil,
   ExternalLink,
   Users,
+  Printer,
+  UserCheck,
 } from 'lucide-react'
-import { supabase, obtenerOCrearPerfilPorRol } from '../lib/supabase'
+import {
+  supabase,
+  obtenerOCrearPerfilPorRol,
+  obtenerMapaRutasClientesRespaldo,
+  guardarAsignacionRutaCliente,
+  resolverPreventistaAsignadoCliente,
+} from '../lib/supabase'
+import { generarPDFHojaRutaClientes } from '../utils/pdfGenerator'
 import { useRole } from '../context/RoleContext'
 import PaginationBar from '../components/PaginationBar'
 
@@ -103,6 +112,7 @@ const FORM_INICIAL = {
   nombre: '',
   telefono: '',
   direccion: '',
+  preventista_id: '',
   latitud: null,
   longitud: null,
 }
@@ -110,8 +120,11 @@ const FORM_INICIAL = {
 export default function ClientesPage() {
   const navigate = useNavigate()
   const { rolActual, infoRol, usuarioActual } = useRole()
+  const esAdmin = rolActual === 'admin'
 
   const [clientes, setClientes] = useState([])
+  const [perfiles, setPerfiles] = useState([])
+  const [mapaRutas, setMapaRutas] = useState({})
   const [cargando, setCargando] = useState(true)
   const [errorGeneral, setErrorGeneral] = useState('')
   const [mensajeExito, setMensajeExito] = useState('')
@@ -120,6 +133,7 @@ export default function ClientesPage() {
   const [vistaActiva, setVistaActiva] = useState('lista')
   const [busqueda, setBusqueda] = useState('')
   const [filtroGps, setFiltroGps] = useState('TODOS') // 'TODOS' | 'CON_GPS' | 'SIN_GPS'
+  const [filtroPreventista, setFiltroPreventista] = useState('TODOS') // 'TODOS' | 'SIN_ASIGNAR' | preventista_id
   const [paginaActual, setPaginaActual] = useState(1)
 
   // Centro del mapa general cuando se pulsa "Ver en Mapa" desde una tarjeta
@@ -162,6 +176,16 @@ export default function ClientesPage() {
         offset += BLOQUE
       }
 
+      const [resPerfiles, rutasCloud] = await Promise.all([
+        supabase
+          .from('perfiles')
+          .select('id, nombre, rol, activo')
+          .order('nombre', { ascending: true }),
+        obtenerMapaRutasClientesRespaldo(true),
+      ])
+
+      setPerfiles(resPerfiles.data || [])
+      setMapaRutas(rutasCloud || {})
       setClientes(acumulado)
 
       const primeroConGps = acumulado.find(
@@ -198,21 +222,105 @@ export default function ClientesPage() {
     }
   }, [vistaActiva, clienteDestacadoId])
 
-  // Filtrado instantáneo por nombre, teléfono, dirección y estado GPS
+  const mapaPerfilesPorId = useMemo(() => {
+    const m = {}
+    perfiles.forEach((p) => {
+      if (p?.id) m[p.id] = p
+    })
+    return m
+  }, [perfiles])
+
+  const preventistasDisponibles = useMemo(
+    () =>
+      perfiles.filter((p) => p && p.rol === 'preventista' && p.activo !== false),
+    [perfiles]
+  )
+
+  const clientesEnriquecidos = useMemo(
+    () =>
+      clientes.map((c) => {
+        const asig = resolverPreventistaAsignadoCliente(
+          c,
+          mapaRutas,
+          mapaPerfilesPorId
+        )
+        return {
+          ...c,
+          preventista_asignado_id: asig?.id || '',
+          preventista_asignado_nombre: asig?.nombre || '',
+        }
+      }),
+    [clientes, mapaRutas, mapaPerfilesPorId]
+  )
+
+  // Filtrado instantáneo por nombre, teléfono, dirección, estado GPS y preventista asignado
   const clientesFiltrados = useMemo(() => {
     const q = busqueda.trim().toLowerCase()
-    return clientes.filter((c) => {
+    return clientesEnriquecidos.filter((c) => {
       const tieneGps = c.latitud !== null && c.longitud !== null
       if (filtroGps === 'CON_GPS' && !tieneGps) return false
       if (filtroGps === 'SIN_GPS' && tieneGps) return false
+
+      if (filtroPreventista === 'SIN_ASIGNAR') {
+        if (c.preventista_asignado_id) return false
+      } else if (filtroPreventista !== 'TODOS') {
+        if (c.preventista_asignado_id !== filtroPreventista) return false
+      }
 
       if (!q) return true
       const coincideNombre = c.nombre?.toLowerCase().includes(q)
       const coincideTel = c.telefono?.toLowerCase().includes(q)
       const coincideDir = c.direccion?.toLowerCase().includes(q)
-      return coincideNombre || coincideTel || coincideDir
+      const coincidePrev = c.preventista_asignado_nombre
+        ?.toLowerCase()
+        .includes(q)
+      return coincideNombre || coincideTel || coincideDir || coincidePrev
     })
-  }, [clientes, busqueda, filtroGps])
+  }, [clientesEnriquecidos, busqueda, filtroGps, filtroPreventista])
+
+  const designarPreventistaRapido = async (cliente, nuevoPreventistaId) => {
+    const idFinal = nuevoPreventistaId || null
+    const nombreFinal = idFinal
+      ? mapaPerfilesPorId[idFinal]?.nombre || 'Preventista'
+      : ''
+
+    // Actualización optimista inmediata en pantalla
+    setMapaRutas((prev) => ({
+      ...prev,
+      [cliente.id]: {
+        preventista_id: idFinal,
+        preventista_nombre: nombreFinal,
+        actualizado_en: new Date().toISOString(),
+      },
+    }))
+
+    await guardarAsignacionRutaCliente({
+      clienteId: cliente.id,
+      preventistaId: idFinal,
+      preventistaNombre: nombreFinal,
+    })
+
+    setMensajeExito(
+      idFinal
+        ? `Cliente "${cliente.nombre}" designado a ${nombreFinal}.`
+        : `Cliente "${cliente.nombre}" dejado sin preventista fijo.`
+    )
+    setTimeout(() => setMensajeExito(''), 3500)
+  }
+
+  const imprimirHojaRutaActual = () => {
+    let etiquetaRuta = 'Todos los Preventistas'
+    if (filtroPreventista === 'SIN_ASIGNAR') {
+      etiquetaRuta = 'Clientes Sin Preventista Asignado'
+    } else if (filtroPreventista !== 'TODOS') {
+      etiquetaRuta =
+        mapaPerfilesPorId[filtroPreventista]?.nombre || 'Preventista'
+    }
+    generarPDFHojaRutaClientes({
+      preventistaNombre: etiquetaRuta,
+      clientesRuta: clientesFiltrados,
+    })
+  }
 
   const clientesConGps = useMemo(
     () =>
@@ -228,7 +336,18 @@ export default function ClientesPage() {
 
   const abrirModalNuevoCliente = () => {
     setClienteEditando(null)
-    setFormData(FORM_INICIAL)
+    const prevPorDefecto =
+      rolActual === 'preventista' &&
+      usuarioActual?.id &&
+      !String(usuarioActual.id).startsWith('local-')
+        ? usuarioActual.id
+        : filtroPreventista !== 'TODOS' && filtroPreventista !== 'SIN_ASIGNAR'
+        ? filtroPreventista
+        : ''
+    setFormData({
+      ...FORM_INICIAL,
+      preventista_id: prevPorDefecto,
+    })
     setGpsCapturadoExito(false)
     setErrorGps('')
     setErrorModal('')
@@ -239,10 +358,16 @@ export default function ClientesPage() {
     setClienteEditando(cliente)
     const tieneCoords =
       cliente.latitud !== null && cliente.longitud !== null
+    const asig = resolverPreventistaAsignadoCliente(
+      cliente,
+      mapaRutas,
+      mapaPerfilesPorId
+    )
     setFormData({
       nombre: cliente.nombre || '',
       telefono: cliente.telefono || '',
       direccion: cliente.direccion || '',
+      preventista_id: asig?.id || '',
       latitud: tieneCoords ? Number(cliente.latitud) : null,
       longitud: tieneCoords ? Number(cliente.longitud) : null,
     })
@@ -327,6 +452,12 @@ export default function ClientesPage() {
             : null,
       }
 
+      let clienteIdGuardado = clienteEditando?.id || null
+      const prevElegidoId = formData.preventista_id || null
+      const prevElegidoNom = prevElegidoId
+        ? mapaPerfilesPorId[prevElegidoId]?.nombre || 'Preventista'
+        : ''
+
       if (clienteEditando) {
         const { error } = await supabase
           .from('clientes')
@@ -335,11 +466,23 @@ export default function ClientesPage() {
         if (error) throw error
         setMensajeExito(`Cliente "${payload.nombre}" actualizado correctamente.`)
       } else {
-        const { error } = await supabase
+        const creadorFinal = prevElegidoId || validUserId
+        const { data: creado, error } = await supabase
           .from('clientes')
-          .insert([{ ...payload, creado_por: validUserId }])
+          .insert([{ ...payload, creado_por: creadorFinal }])
+          .select('id')
+          .single()
         if (error) throw error
+        clienteIdGuardado = creado?.id || null
         setMensajeExito(`Cliente "${payload.nombre}" registrado con éxito.`)
+      }
+
+      if (clienteIdGuardado) {
+        await guardarAsignacionRutaCliente({
+          clienteId: clienteIdGuardado,
+          preventistaId: prevElegidoId,
+          preventistaNombre: prevElegidoNom,
+        })
       }
 
       setModalAbierto(false)
@@ -438,6 +581,16 @@ export default function ClientesPage() {
 
             <button
               type="button"
+              onClick={imprimirHojaRutaActual}
+              title="Imprimir o descargar en PDF la Hoja de Ruta de los clientes mostrados"
+              className="h-9 px-3 rounded-lg bg-white dark:bg-[#161922] border border-slate-200 dark:border-white/10 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-white/[0.08] text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <Printer size={15} className="text-amber-500" />
+              <span>Imprimir Ruta PDF</span>
+            </button>
+
+            <button
+              type="button"
               onClick={cargarClientes}
               title="Actualizar clientes"
               className="h-9 px-3 rounded-lg bg-white dark:bg-white/5 border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 hover:bg-slate-50 text-xs font-medium inline-flex items-center gap-1.5 transition cursor-pointer"
@@ -456,35 +609,84 @@ export default function ClientesPage() {
           </div>
         </div>
 
-        {/* Fila 2: Buscador compacto + Píldoras de estado GPS */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="relative flex-1 max-w-md">
-            <Search
-              size={16}
-              className="text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-            />
-            <input
-              type="text"
-              value={busqueda}
-              onChange={(e) => {
-                setBusqueda(e.target.value)
-                setPaginaActual(1)
-              }}
-              placeholder="Buscar cliente por nombre, teléfono o dirección..."
-              className="w-full h-9 pl-9 pr-8 rounded-lg bg-white dark:bg-[#1A1E29] border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-amber-500 transition"
-            />
-            {busqueda && (
-              <button
-                type="button"
-                onClick={() => {
-                  setBusqueda('')
+        {/* Fila 2: Buscador compacto + Selector de Preventista/Ruta + Píldoras de estado GPS */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 flex-1">
+            <div className="relative flex-1 max-w-md">
+              <Search
+                size={16}
+                className="text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              />
+              <input
+                type="text"
+                value={busqueda}
+                onChange={(e) => {
+                  setBusqueda(e.target.value)
                   setPaginaActual(1)
                 }}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                placeholder="Buscar cliente por nombre, teléfono o dirección..."
+                className="w-full h-9 pl-9 pr-8 rounded-lg bg-white dark:bg-[#1A1E29] border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-amber-500 transition"
+              />
+              {busqueda && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBusqueda('')
+                    setPaginaActual(1)
+                  }}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                >
+                  <X size={15} />
+                </button>
+              )}
+            </div>
+
+            {/* Selector directo de Ruta por Preventista */}
+            <div className="inline-flex items-center gap-1.5 h-9 px-2.5 rounded-lg bg-white dark:bg-[#1A1E29] border border-slate-200 dark:border-white/10 shrink-0">
+              <UserCheck size={14} className="text-amber-500 shrink-0" />
+              <select
+                aria-label="Filtrar ruta por preventista"
+                value={filtroPreventista}
+                onChange={(e) => {
+                  setFiltroPreventista(e.target.value)
+                  setPaginaActual(1)
+                }}
+                className="bg-transparent text-xs font-semibold text-slate-800 dark:text-slate-100 focus:outline-none cursor-pointer"
               >
-                <X size={15} />
-              </button>
-            )}
+                <option
+                  value="TODOS"
+                  className="bg-white dark:bg-[#1A1E29] text-slate-900 dark:text-white"
+                >
+                  Todos los preventistas ({clientesEnriquecidos.length})
+                </option>
+                {preventistasDisponibles.map((prev) => {
+                  const count = clientesEnriquecidos.filter(
+                    (c) => c.preventista_asignado_id === prev.id
+                  ).length
+                  return (
+                    <option
+                      key={prev.id}
+                      value={prev.id}
+                      className="bg-white dark:bg-[#1A1E29] text-slate-900 dark:text-white"
+                    >
+                      {prev.nombre} ({count})
+                    </option>
+                  )
+                })}
+                <option
+                  value="SIN_ASIGNAR"
+                  className="bg-white dark:bg-[#1A1E29] text-slate-900 dark:text-white"
+                >
+                  Sin preventista asignado (
+                  {
+                    clientesEnriquecidos.filter(
+                      (c) => !c.preventista_asignado_id
+                    ).length
+                  }
+                  )
+                </option>
+              </select>
+            </div>
           </div>
 
           <div className="flex items-center gap-1.5 overflow-x-auto">
@@ -669,7 +871,7 @@ export default function ClientesPage() {
                         </p>
                       </div>
 
-                      {/* Teléfono y metadatos */}
+                      {/* Teléfono, Preventista designado y metadatos */}
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-slate-500">
                         <div className="flex items-center gap-1.5 font-medium text-slate-700">
                           <Phone className="w-3.5 h-3.5 text-slate-400" />
@@ -681,6 +883,50 @@ export default function ClientesPage() {
                             {Number(cliente.longitud).toFixed(4)}
                           </span>
                         )}
+                      </div>
+
+                      {/* Designación directa de Preventista / Ruta en la tarjeta */}
+                      <div className="pt-1">
+                        {esAdmin ? (
+                          <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs">
+                            <UserCheck
+                              size={13}
+                              className={
+                                cliente.preventista_asignado_id
+                                  ? 'text-amber-600 shrink-0'
+                                  : 'text-slate-400 shrink-0'
+                              }
+                            />
+                            <span className="text-[11px] font-semibold text-slate-500 shrink-0">
+                              Ruta:
+                            </span>
+                            <select
+                              aria-label={`Designar preventista para ${cliente.nombre}`}
+                              value={cliente.preventista_asignado_id || ''}
+                              onChange={(e) =>
+                                designarPreventistaRapido(
+                                  cliente,
+                                  e.target.value
+                                )
+                              }
+                              className="flex-1 min-w-0 bg-transparent text-xs font-bold text-slate-800 focus:outline-none cursor-pointer truncate"
+                            >
+                              <option value="">Sin preventista asignado</option>
+                              {preventistasDisponibles.map((prev) => (
+                                <option key={prev.id} value={prev.id}>
+                                  {prev.nombre}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        ) : cliente.preventista_asignado_nombre ? (
+                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/12 text-amber-900 text-[11px] font-bold">
+                            <UserCheck size={12} className="text-amber-600" />
+                            <span>
+                              Ruta: {cliente.preventista_asignado_nombre}
+                            </span>
+                          </div>
+                        ) : null}
                       </div>
                     </div>
 
@@ -950,6 +1196,32 @@ export default function ClientesPage() {
                   />
                 </div>
               </div>
+
+              {/* Designar Preventista / Ruta para este Cliente */}
+              {preventistasDisponibles.length > 0 && (
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Preventista asignado / Ruta (opcional)
+                  </label>
+                  <select
+                    value={formData.preventista_id || ''}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        preventista_id: e.target.value,
+                      })
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-semibold text-slate-900 focus:bg-white focus:border-amber-500 focus:outline-none cursor-pointer"
+                  >
+                    <option value="">Sin preventista fijo (General)</option>
+                    {preventistasDisponibles.map((prev) => (
+                      <option key={prev.id} value={prev.id}>
+                        {prev.nombre}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {/* Bloque Especial de Geolocalización GPS */}
               <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/90 space-y-3">

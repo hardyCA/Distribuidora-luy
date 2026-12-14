@@ -37,6 +37,7 @@ import {
   generarYCompartirPDF,
   generarUrlWhatsAppPedido,
   generarPDFRendicionPreventista,
+  generarPDFHojaCargaCamion,
 } from '../utils/pdfGenerator'
 import { useRole } from '../context/RoleContext'
 import PaginationBar from '../components/PaginationBar'
@@ -529,6 +530,25 @@ export default function MisPedidosPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {pedidosFiltrados.filter((p) => !p._esOffline && p.tipo !== 'cotizacion').length >
+              0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  generarPDFHojaCargaCamion({
+                    preventistaNombre: usuarioActual?.nombre || 'Preventista',
+                    pedidosTienda: pedidosFiltrados.filter(
+                      (p) => !p._esOffline && p.tipo !== 'cotizacion'
+                    ),
+                  })
+                }
+                className="h-9 px-3 rounded-xl bg-white dark:bg-[#161922] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.06] text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <Printer size={15} className="text-amber-500" />
+                <span>Imprimir Ruta PDF</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={cargarPedidos}

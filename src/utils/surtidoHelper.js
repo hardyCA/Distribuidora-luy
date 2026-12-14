@@ -318,6 +318,7 @@ export function calcularResumenCarritoIntegral({
   cantidadesPorProducto = {},
   paquetesSurtidos = {},
   eleccionesBono = {},
+  bonosManuales = [],
   stockCentralMap = null,
 }) {
   const detalles = []
@@ -701,6 +702,54 @@ export function calcularResumenCarritoIntegral({
         })
       })
     }
+  })
+
+  // 4.C Procesar Bonificaciones Manuales agregadas directamente en "Tu Pedido" (Paquetes o Botellas a Bs 0)
+  ;(bonosManuales || []).forEach((bm, idxBm) => {
+    if (!bm?.producto_id) return
+    const prodBono = mapaProductos[bm.producto_id]
+    if (!prodBono) return
+
+    const cant = Math.max(1, parseInt(bm.cantidad, 10) || 0)
+    if (cant <= 0) return
+
+    const esBotella = bm.formato === 'botella'
+    const unidPaq = Math.max(1, Number(prodBono.unidades_por_paquete) || 6)
+    const botellasDescontar = esBotella ? cant : cant * unidPaq
+
+    if (esBotella) {
+      totalBotellasGratis += cant
+    } else {
+      totalPaquetesGratis += cant
+    }
+
+    sumarBotellasRequeridas(prodBono.id, botellasDescontar)
+
+    const idBono = bm.id_bono || `${prodBono.id}-${idxBm}`
+    detalles.push({
+      id_linea: `bono-manual-${idBono}`,
+      id_bono_manual: idBono,
+      es_bono_manual_carrito: true,
+      producto_id: prodBono.id,
+      producto_nombre: nombreConSabor(prodBono),
+      producto_sabor: prodBono.sabor || null,
+      producto_marca: prodBono.marca,
+      unidades_por_paquete: unidPaq,
+      tipo_venta: 'bono_promocion',
+      formato_bono: esBotella ? 'botella' : 'paquete',
+      cantidad: cant,
+      unidades_totales_descontar: botellasDescontar,
+      precio_aplicado: 0,
+      subtotal: 0,
+      es_mayorista: false,
+      es_bonificacion: true,
+      escala_aplicada: esBotella
+        ? 'Bonificación Gratis (Bot.)'
+        : 'Bonificación Gratis (Paq.)',
+      nota_surtido: esBotella
+        ? `Bonificación Gratis (+${cant} Bot.)`
+        : `Bonificación Gratis (+${cant} Paq. x${unidPaq})`,
+    })
   })
 
   // 5. Si se provee `stockCentralMap`, verificar alertas de stock insuficiente en Tienda Central

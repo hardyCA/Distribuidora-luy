@@ -944,6 +944,70 @@ export function generarPDFHojaCargaCamion({
   pedidosTienda = [],
   totalBs = 0,
 }) {
+  // Si no se pasa `itemsCarga` precalculado (ej. al imprimir desde Etapa 2 En Ruta o Mis Pedidos), consolidarlo desde `pedidosTienda`
+  let itemsConsolidados = Array.isArray(itemsCarga) ? itemsCarga : []
+  if (itemsConsolidados.length === 0 && Array.isArray(pedidosTienda) && pedidosTienda.length > 0) {
+    const acum = {}
+    pedidosTienda.forEach((ped) => {
+      ;(ped.venta_detalles || []).forEach((det) => {
+        if (!det?.producto_id) return
+        const pCat = det.productos || {}
+        const unidPaq = Math.max(
+          1,
+          Number(det.unidades_por_paquete || pCat.unidades_por_paquete) || 6
+        )
+        const botLinea =
+          Number(det.unidades_totales_descontar) ||
+          (det.tipo_venta === 'paquete' ||
+          (det.tipo_venta === 'bono_promocion' && !esBonoEnBotellas(det))
+            ? (Number(det.cantidad) || 0) * unidPaq
+            : Number(det.cantidad) || 0)
+
+        if (!acum[det.producto_id]) {
+          const nomBase = det.producto_nombre || pCat.nombre || 'Bebida'
+          const sab = det.producto_sabor || pCat.sabor || ''
+          acum[det.producto_id] = {
+            nombre:
+              sab && !nomBase.toLowerCase().includes(sab.toLowerCase())
+                ? `${nomBase} · ${sab}`
+                : nomBase,
+            marca: det.producto_marca || pCat.marca || '-',
+            unidades_por_paquete: unidPaq,
+            total_botellas: 0,
+            botellas_bono: 0,
+          }
+        }
+        acum[det.producto_id].total_botellas += botLinea
+        if (
+          det.tipo_venta === 'bono_promocion' ||
+          det.tipo_venta === 'bono_regalo'
+        ) {
+          acum[det.producto_id].botellas_bono += botLinea
+        }
+      })
+    })
+
+    itemsConsolidados = Object.values(acum).map((it) => {
+      const paq = Math.floor(it.total_botellas / it.unidades_por_paquete)
+      const sueltas = it.total_botellas % it.unidades_por_paquete
+      const partes = []
+      if (paq > 0) partes.push(`${paq} Paq`)
+      if (sueltas > 0) partes.push(`${sueltas} Bot`)
+      return {
+        ...it,
+        cantidadTexto: partes.join(' + ') || '0 Bot',
+      }
+    })
+  }
+
+  const totalRutaCalc =
+    Number(totalBs) > 0
+      ? Number(totalBs)
+      : (pedidosTienda || []).reduce(
+          (acc, p) => acc + (Number(p?.total) || 0),
+          0
+        )
+
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -968,17 +1032,17 @@ export function generarPDFHojaCargaCamion({
   doc.setTextColor(245, 158, 11)
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(15)
-  doc.text('HOJA DE ALISTAMIENTO Y CARGA DE CAMIÓN', 14, 14)
+  doc.text('HOJA DE RUTA Y CARGA DE PREVENTISTA', 14, 14)
 
   doc.setTextColor(255, 255, 255)
   doc.setFontSize(11)
-  doc.text(`Preventista / Camión: ${preventistaNombre}`, 14, 22)
+  doc.text(`Preventista / Ruta: ${preventistaNombre}`, 14, 22)
 
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(8.5)
   doc.setTextColor(203, 213, 225)
   doc.text(
-    `Tiendas en ruta: ${pedidosTienda.length}  |  Total valorizado de ruta: Bs ${Number(totalBs || 0).toFixed(2)}`,
+    `Tiendas en ruta: ${pedidosTienda.length}  |  Total valorizado de ruta: Bs ${totalRutaCalc.toFixed(2)}`,
     14,
     28.5
   )
@@ -992,9 +1056,9 @@ export function generarPDFHojaCargaCamion({
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(10.5)
   doc.setTextColor(15, 23, 42)
-  doc.text('1. MERCADERÍA TOTAL A ALISTAR Y SUBIR AL CAMIÓN', 14, 43)
+  doc.text('1. MERCADERÍA TOTAL DE LA RUTA', 14, 43)
 
-  const filasCarga = itemsCarga.map((it, idx) => [
+  const filasCarga = itemsConsolidados.map((it, idx) => [
     idx + 1,
     it.nombre,
     it.marca || '-',
@@ -1320,5 +1384,115 @@ export function generarPDFRendicionPreventista({
     `Rendicion_Dinero_${nombreLimpio}_${ahora.toISOString().slice(0, 10)}.pdf`
   )
 }
+
+/**
+ * Genera e imprime/descarga la Hoja de Ruta de Clientes Asignados a un Preventista
+ * (Lista de tiendas a visitar con dirección, teléfono, GPS y casilla de visita/pedido).
+ */
+export function generarPDFHojaRutaClientes({
+  preventistaNombre = 'Todos los Preventistas',
+  clientesRuta = [],
+}) {
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+  })
+
+  const ahora = new Date()
+  const fechaStr = ahora.toLocaleDateString('es-BO', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  })
+  const horaStr = ahora.toLocaleTimeString('es-BO', {
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+
+  const conGpsCount = (clientesRuta || []).filter(
+    (c) => c?.latitud !== null && c?.longitud !== null
+  ).length
+
+  doc.setFillColor(15, 23, 42)
+  doc.rect(0, 0, 210, 34, 'F')
+
+  doc.setTextColor(245, 158, 11)
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(15)
+  doc.text('HOJA DE RUTA DE VISITA — PREVENTISTA', 14, 14)
+
+  doc.setTextColor(255, 255, 255)
+  doc.setFontSize(11)
+  doc.text(`Ruta / Preventista: ${preventistaNombre}`, 14, 22)
+
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(8.5)
+  doc.setTextColor(203, 213, 225)
+  doc.text(
+    `Total tiendas en cartera: ${clientesRuta.length}  |  Con GPS registrado: ${conGpsCount}`,
+    14,
+    28.5
+  )
+
+  doc.setTextColor(255, 255, 255)
+  doc.text(`Fecha: ${fechaStr} ${horaStr}`, 196, 15, { align: 'right' })
+
+  const filas = (clientesRuta || []).map((c, idx) => [
+    idx + 1,
+    c.nombre || 'Tienda',
+    c.direccion || 'Sin referencia registrada',
+    c.telefono || '-',
+    c.preventista_asignado_nombre || '-',
+    '[   ] ________________',
+  ])
+
+  autoTable(doc, {
+    startY: 42,
+    head: [
+      [
+        '#',
+        'Cliente / Tienda',
+        'Dirección / Referencia',
+        'Teléfono',
+        'Preventista',
+        'Visitado / Nota',
+      ],
+    ],
+    body:
+      filas.length > 0
+        ? filas
+        : [['-', 'Sin clientes asignados en este filtro', '-', '-', '-', '-']],
+    theme: 'grid',
+    headStyles: {
+      fillColor: [15, 23, 42],
+      textColor: [245, 158, 11],
+      fontSize: 8.5,
+      fontStyle: 'bold',
+    },
+    bodyStyles: {
+      fontSize: 8.5,
+      textColor: [30, 41, 59],
+    },
+    alternateRowStyles: {
+      fillColor: [248, 250, 252],
+    },
+    columnStyles: {
+      0: { cellWidth: 10, halign: 'center' },
+      1: { cellWidth: 42, fontStyle: 'bold' },
+      2: { cellWidth: 52 },
+      3: { cellWidth: 24 },
+      4: { cellWidth: 28 },
+      5: { cellWidth: 26 },
+    },
+    margin: { left: 14, right: 14 },
+  })
+
+  const nombreLimpio = preventistaNombre.replace(/[^a-zA-Z0-9]/g, '_')
+  doc.save(
+    `Ruta_Clientes_${nombreLimpio}_${ahora.toISOString().slice(0, 10)}.pdf`
+  )
+}
+
 
 

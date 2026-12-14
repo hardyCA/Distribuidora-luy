@@ -99,6 +99,8 @@ export default function PreventaPage() {
   const [paquetesSurtidos, setPaquetesSurtidos] = useState({})
   // Elección del sabor/bebida para bonificaciones gratis: { [clave_bono]: { productoId } | { reparto } }
   const [eleccionesBono, setEleccionesBono] = useState({})
+  // Bonificaciones manuales agregadas desde "Tu Pedido" (Paquetes o Botellas a Bs 0)
+  const [bonosManuales, setBonosManuales] = useState([])
   const [grupoSurtidoModal, setGrupoSurtidoModal] = useState(null)
 
   // Bottom sheet del carrito en móvil
@@ -296,6 +298,7 @@ export default function PreventaPage() {
     setCantidadesPorProducto({})
     setPaquetesSurtidos({})
     setEleccionesBono({})
+    setBonosManuales([])
     setErrorPedido('')
   }
 
@@ -305,6 +308,55 @@ export default function PreventaPage() {
       ...prev,
       [claveBono]: nuevaEleccion,
     }))
+  }
+
+  const agregarBonoManual = ({ producto_id, formato = 'paquete', cantidad = 1 }) => {
+    if (!producto_id) return
+    const cant = Math.max(1, parseInt(cantidad, 10) || 1)
+    const fmt = formato === 'botella' ? 'botella' : 'paquete'
+    setBonosManuales((prev) => {
+      const idxExistente = prev.findIndex(
+        (b) => b.producto_id === producto_id && b.formato === fmt
+      )
+      if (idxExistente >= 0) {
+        const copia = [...prev]
+        copia[idxExistente] = {
+          ...copia[idxExistente],
+          cantidad: (Number(copia[idxExistente].cantidad) || 0) + cant,
+        }
+        return copia
+      }
+      return [
+        ...prev,
+        {
+          id_bono: `${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          producto_id,
+          formato: fmt,
+          cantidad: cant,
+        },
+      ]
+    })
+  }
+
+  const actualizarBonoManual = (idBono, cambios) => {
+    setBonosManuales((prev) =>
+      prev.map((b) =>
+        b.id_bono === idBono
+          ? {
+              ...b,
+              ...cambios,
+              cantidad:
+                cambios.cantidad !== undefined
+                  ? Math.max(1, parseInt(cambios.cantidad, 10) || 1)
+                  : b.cantidad,
+            }
+          : b
+      )
+    )
+  }
+
+  const quitarBonoManual = (idBono) => {
+    setBonosManuales((prev) => prev.filter((b) => b.id_bono !== idBono))
   }
 
   // Quitar una línea específica directamente desde el resumen del carrito
@@ -347,8 +399,15 @@ export default function PreventaPage() {
         cantidadesPorProducto,
         paquetesSurtidos,
         eleccionesBono,
+        bonosManuales,
       }),
-    [productos, cantidadesPorProducto, paquetesSurtidos, eleccionesBono]
+    [
+      productos,
+      cantidadesPorProducto,
+      paquetesSurtidos,
+      eleccionesBono,
+      bonosManuales,
+    ]
   )
 
   // Crear nueva tienda desde el mismo módulo de preventa
@@ -516,6 +575,7 @@ export default function PreventaPage() {
       setCantidadesPorProducto({})
       setPaquetesSurtidos({})
       setEleccionesBono({})
+      setBonosManuales([])
       setMarcaFiltro(null)
       setBusquedaProd('')
       setCarritoMovilAbierto(false)
@@ -1258,6 +1318,9 @@ export default function PreventaPage() {
                     productosDisponibles={productos}
                     eleccionesBono={eleccionesBono}
                     onCambiarSaborBono={cambiarSaborBono}
+                    onAgregarBonoManual={agregarBonoManual}
+                    onActualizarBonoManual={actualizarBonoManual}
+                    onQuitarBonoManual={quitarBonoManual}
                     onCambiarCantidad={actualizarCantidad}
                     onQuitarLinea={quitarLineaDelCarrito}
                     onEditarSurtido={(grp) => setGrupoSurtidoModal(grp)}
@@ -1392,6 +1455,9 @@ export default function PreventaPage() {
               productosDisponibles={productos}
               eleccionesBono={eleccionesBono}
               onCambiarSaborBono={cambiarSaborBono}
+              onAgregarBonoManual={agregarBonoManual}
+              onActualizarBonoManual={actualizarBonoManual}
+              onQuitarBonoManual={quitarBonoManual}
               onCambiarCantidad={actualizarCantidad}
               onQuitarLinea={quitarLineaDelCarrito}
               onEditarSurtido={(grp) => {

@@ -76,6 +76,7 @@ export default function CajaCentralPage() {
   // Paquetes surtidos por grupo en POS
   const [paquetesSurtidosPos, setPaquetesSurtidosPos] = useState({})
   const [eleccionesBonoPos, setEleccionesBonoPos] = useState({})
+  const [bonosManualesPos, setBonosManualesPos] = useState([])
   const [grupoSurtidoModalPos, setGrupoSurtidoModalPos] = useState(null)
 
   // Método de pago integrado en la misma ventana del POS
@@ -344,6 +345,62 @@ export default function CajaCentralPage() {
     }))
   }
 
+  const agregarBonoManualPos = ({
+    producto_id,
+    formato = 'paquete',
+    cantidad = 1,
+  }) => {
+    if (!producto_id) return
+    setErrorPos('')
+    const cant = Math.max(1, parseInt(cantidad, 10) || 1)
+    const fmt = formato === 'botella' ? 'botella' : 'paquete'
+    setBonosManualesPos((prev) => {
+      const idx = prev.findIndex(
+        (b) => b.producto_id === producto_id && b.formato === fmt
+      )
+      if (idx >= 0) {
+        const copia = [...prev]
+        copia[idx] = {
+          ...copia[idx],
+          cantidad: (Number(copia[idx].cantidad) || 0) + cant,
+        }
+        return copia
+      }
+      return [
+        ...prev,
+        {
+          id_bono: `${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          producto_id,
+          formato: fmt,
+          cantidad: cant,
+        },
+      ]
+    })
+  }
+
+  const actualizarBonoManualPos = (idBono, cambios) => {
+    setErrorPos('')
+    setBonosManualesPos((prev) =>
+      prev.map((b) =>
+        b.id_bono === idBono
+          ? {
+              ...b,
+              ...cambios,
+              cantidad:
+                cambios.cantidad !== undefined
+                  ? Math.max(1, parseInt(cambios.cantidad, 10) || 1)
+                  : b.cantidad,
+            }
+          : b
+      )
+    )
+  }
+
+  const quitarBonoManualPos = (idBono) => {
+    setErrorPos('')
+    setBonosManualesPos((prev) => prev.filter((b) => b.id_bono !== idBono))
+  }
+
   // Cálculo automático del carrito con escalas mayorista/bonificación/surtidos y validación de stock en Tienda Central
   const resumenPos = useMemo(
     () =>
@@ -352,9 +409,17 @@ export default function CajaCentralPage() {
         cantidadesPorProducto: carritoPos,
         paquetesSurtidos: paquetesSurtidosPos,
         eleccionesBono: eleccionesBonoPos,
+        bonosManuales: bonosManualesPos,
         stockCentralMap,
       }),
-    [productos, carritoPos, paquetesSurtidosPos, eleccionesBonoPos, stockCentralMap]
+    [
+      productos,
+      carritoPos,
+      paquetesSurtidosPos,
+      eleccionesBonoPos,
+      bonosManualesPos,
+      stockCentralMap,
+    ]
   )
 
   // Sincronizar montos de Efectivo y QR automáticamente cuando cambia el Total o el Método de Pago
@@ -527,6 +592,7 @@ export default function CajaCentralPage() {
       setCarritoPos({})
       setPaquetesSurtidosPos({})
       setEleccionesBonoPos({})
+      setBonosManualesPos([])
       setMarcaFiltro(null)
       setBusquedaProd('')
       await cargarDatosPOS()
@@ -1186,6 +1252,7 @@ export default function CajaCentralPage() {
                     setCarritoPos({})
                     setPaquetesSurtidosPos({})
                     setEleccionesBonoPos({})
+                    setBonosManualesPos([])
                   }}
                   className="text-xs text-slate-300 hover:text-red-300 flex items-center gap-1 cursor-pointer"
                 >
@@ -1219,6 +1286,9 @@ export default function CajaCentralPage() {
                     productosDisponibles={productos}
                     eleccionesBono={eleccionesBonoPos}
                     onCambiarSaborBono={cambiarSaborBonoPos}
+                    onAgregarBonoManual={agregarBonoManualPos}
+                    onActualizarBonoManual={actualizarBonoManualPos}
+                    onQuitarBonoManual={quitarBonoManualPos}
                     onCambiarCantidad={actualizarCantidadPos}
                     onQuitarLinea={quitarLineaDelTicketPos}
                     onEditarSurtido={(grp) => setGrupoSurtidoModalPos(grp)}

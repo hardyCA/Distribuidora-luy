@@ -1180,9 +1180,8 @@ export default function DespachoPage() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
             {listaCamiones.map((cam) => (
-              <button
+              <div
                 key={cam.id}
-                type="button"
                 onClick={() => setPreventistaSel(cam.id)}
                 className="group text-left rounded-2xl bg-white dark:bg-[#161922] border border-slate-200/85 dark:border-white/[0.08] hover:border-amber-500/60 dark:hover:border-amber-500/50 shadow-2xs hover:shadow-md p-4 sm:p-5 flex flex-col justify-between gap-3.5 transition cursor-pointer"
               >
@@ -1255,12 +1254,50 @@ export default function DespachoPage() {
                   </div>
                 </div>
 
-                {/* Botón inferior claro */}
-                <div className="w-full h-9 px-3.5 rounded-xl bg-amber-500 group-hover:bg-amber-400 text-slate-950 text-xs font-extrabold flex items-center justify-between transition">
-                  <span>Ver pedidos ({cam.pedidos.length})</span>
-                  <ChevronRight size={15} className="stroke-[2.5]" />
+                {/* Botones inferiores claros: Imprimir Ruta PDF directo + Ver pedidos */}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    title="Imprimir o descargar Hoja de Ruta en PDF"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      if (
+                        etapaFiltro === 'cobrado_preventista' ||
+                        etapaFiltro === 'rendido_dueno'
+                      ) {
+                        generarPDFRendicionPreventista({
+                          preventistaNombre: cam.nombre,
+                          pedidos: cam.pedidos,
+                          recibidoPor: usuarioActual?.nombre || 'Dueño / Admin',
+                          yaRendido: etapaFiltro === 'rendido_dueno',
+                        })
+                      } else {
+                        generarPDFHojaCargaCamion({
+                          preventistaNombre: cam.nombre,
+                          pedidosTienda: cam.pedidos,
+                          totalBs: cam.totalBs,
+                        })
+                      }
+                    }}
+                    className="h-9 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-white/[0.08] dark:hover:bg-white/[0.15] text-slate-800 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer shrink-0"
+                  >
+                    <Printer size={14} className="text-amber-500" />
+                    <span>Ruta PDF</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setPreventistaSel(cam.id)
+                    }}
+                    className="flex-1 h-9 px-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold flex items-center justify-between transition cursor-pointer"
+                  >
+                    <span>Ver pedidos ({cam.pedidos.length})</span>
+                    <ChevronRight size={15} className="stroke-[2.5]" />
+                  </button>
                 </div>
-              </button>
+              </div>
             ))}
           </div>
         </div>
@@ -1316,7 +1353,7 @@ export default function DespachoPage() {
                     className="h-9 px-3 rounded-xl bg-slate-100 dark:bg-white/[0.06] hover:bg-slate-200/70 dark:hover:bg-white/[0.12] text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer flex-1 sm:flex-initial"
                   >
                     <Printer size={14} className="text-amber-500" />
-                    <span>Hoja PDF</span>
+                    <span>Imprimir Ruta PDF</span>
                   </button>
 
                   <button
@@ -1346,6 +1383,24 @@ export default function DespachoPage() {
                 </>
               )}
 
+              {/* Acciones Etapa 2: En Ruta (Imprimir Hoja de Ruta del Preventista siempre visible) */}
+              {etapaFiltro === 'entregado_preventista' && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    generarPDFHojaCargaCamion({
+                      preventistaNombre: camionActivo.nombre,
+                      pedidosTienda: camionActivo.pedidos,
+                      totalBs: camionActivo.totalBs,
+                    })
+                  }
+                  className="h-9 px-3.5 rounded-xl bg-slate-100 dark:bg-white/[0.08] hover:bg-slate-200/80 dark:hover:bg-white/[0.15] text-slate-800 dark:text-slate-100 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer w-full sm:w-auto"
+                >
+                  <Printer size={14} className="text-amber-500" />
+                  <span>Imprimir Ruta PDF</span>
+                </button>
+              )}
+
               {/* Acciones Etapa 3: Rendición al Dueño */}
               {etapaFiltro === 'cobrado_preventista' && (
                 <>
@@ -1362,7 +1417,7 @@ export default function DespachoPage() {
                     className="h-9 px-3 rounded-xl bg-slate-100 dark:bg-white/[0.06] hover:bg-slate-200/70 dark:hover:bg-white/[0.12] text-slate-800 dark:text-slate-200 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer flex-1 sm:flex-initial"
                   >
                     <Printer size={14} className="text-amber-500" />
-                    <span>Hoja PDF</span>
+                    <span>Imprimir Rendición PDF</span>
                   </button>
 
                   {esAdmin && (
