@@ -648,9 +648,15 @@ export default function OrderSummaryTable({
 
       {/* Modal Directo z-[60]: Agregar Bonificación Gratis (Elige sabor + Por Paquete o Por Botella + Cantidad) */}
       {modalBonoManualAbierto && (
-        <div className="fixed inset-0 z-[60] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-[#161922] border border-slate-200 dark:border-white/10 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
-            <div className="px-4 py-3.5 bg-slate-900 dark:bg-[#11141B] text-white flex items-center justify-between border-b border-white/10">
+        <div
+          onClick={() => setModalBonoManualAbierto(false)}
+          className="fixed inset-0 z-[60] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4 overscroll-contain"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-[#161922] border border-slate-200 dark:border-white/10 rounded-2xl w-full max-w-md max-h-[88dvh] flex flex-col overflow-hidden shadow-2xl"
+          >
+            <div className="shrink-0 px-4 py-3.5 bg-slate-900 dark:bg-[#11141B] text-white flex items-center justify-between border-b border-white/10">
               <div className="flex items-center gap-2">
                 <Gift size={17} className="text-amber-400" />
                 <div>
@@ -671,7 +677,10 @@ export default function OrderSummaryTable({
               </button>
             </div>
 
-            <form onSubmit={confirmarAgregarBonoManual} className="p-4 space-y-3.5">
+            <form
+              onSubmit={confirmarAgregarBonoManual}
+              className="p-4 space-y-3.5 overflow-y-auto overscroll-contain"
+            >
               {/* 1. Elegir Tipo de Entrega: Por Paquete vs Por Botella (Unidad) */}
               <div>
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">

@@ -1521,10 +1521,16 @@ export default function ProductosPage() {
 
       {/* ================= MODAL 1: GESTIONAR MARCAS (DISEÑO LIMPIO) ================= */}
       {esAdmin && modalMarcasAbierto && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white dark:bg-[#161922] rounded-2xl border border-slate-200/90 dark:border-white/10 shadow-2xl max-w-md w-full overflow-hidden">
+        <div
+          onClick={() => setModalMarcasAbierto(false)}
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overscroll-contain"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-[#161922] rounded-2xl border border-slate-200/90 dark:border-white/10 shadow-2xl max-w-md w-full max-h-[88dvh] flex flex-col overflow-hidden"
+          >
             {/* Cabecera limpia sin ruido */}
-            <div className="px-5 py-4 border-b border-slate-100 dark:border-white/[0.08] flex items-center justify-between">
+            <div className="shrink-0 px-5 py-4 border-b border-slate-100 dark:border-white/[0.08] flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center">
                   <Tag size={16} />
@@ -1547,7 +1553,7 @@ export default function ProductosPage() {
               </button>
             </div>
 
-            <div className="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
+            <div className="p-5 space-y-4 flex-1 overflow-y-auto overscroll-contain">
               {errorModalMarcas && (
                 <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium flex items-center gap-2">
                   <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -1876,10 +1882,18 @@ export default function ProductosPage() {
 
       {/* ================= MODAL 2: CREAR / EDITAR PRODUCTO Y PRECIOS (DISEÑO SENIOR CERO RUIDO) ================= */}
       {esAdmin && modalAbierto && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white dark:bg-[#161922] rounded-2xl border border-slate-200/90 dark:border-white/10 shadow-2xl max-w-xl w-full overflow-hidden">
+        <div
+          onClick={() => {
+            if (!guardando) setModalAbierto(false)
+          }}
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overscroll-contain"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-[#161922] rounded-2xl border border-slate-200/90 dark:border-white/10 shadow-2xl max-w-xl w-full max-h-[88dvh] flex flex-col overflow-hidden"
+          >
             {/* Cabecera limpia del modal */}
-            <div className="px-6 py-4 border-b border-slate-100 dark:border-white/[0.08] flex items-center justify-between">
+            <div className="shrink-0 px-6 py-4 border-b border-slate-100 dark:border-white/[0.08] flex items-center justify-between">
               <div>
                 <h3 className="text-base font-bold text-slate-900 dark:text-white">
                   {productoEditando ? 'Editar Producto y Precios' : 'Nuevo Producto'}
@@ -1899,7 +1913,7 @@ export default function ProductosPage() {
 
             <form
               onSubmit={guardarProducto}
-              className="p-5 sm:p-6 space-y-5 max-h-[84vh] overflow-y-auto"
+              className="p-5 sm:p-6 space-y-5 flex-1 overflow-y-auto overscroll-contain"
             >
               {errorModal && (
                 <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium flex items-center gap-2">

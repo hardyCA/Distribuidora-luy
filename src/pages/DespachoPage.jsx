@@ -2299,9 +2299,15 @@ export default function DespachoPage() {
 
       {/* ================= MODAL 1: AGREGAR BONO (ETAPA 1) ================= */}
       {esAdmin && pedidoBonoActivo && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white dark:bg-[#161922] rounded-2xl border border-slate-200/90 dark:border-white/10 shadow-2xl max-w-md w-full overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-100 dark:border-white/[0.08] flex items-center justify-between">
+        <div
+          onClick={() => setPedidoBonoActivo(null)}
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overscroll-contain"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-[#161922] rounded-2xl border border-slate-200/90 dark:border-white/10 shadow-2xl max-w-md w-full max-h-[88dvh] flex flex-col overflow-hidden"
+          >
+            <div className="shrink-0 px-5 py-4 border-b border-slate-100 dark:border-white/[0.08] flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                   Agregar Bono Gratis
@@ -2319,7 +2325,10 @@ export default function DespachoPage() {
               </button>
             </div>
 
-            <form onSubmit={guardarBonoEnPedido} className="p-5 space-y-4">
+            <form
+              onSubmit={guardarBonoEnPedido}
+              className="p-5 space-y-4 overflow-y-auto overscroll-contain"
+            >
               {errorBono && (
                 <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
                   {errorBono}

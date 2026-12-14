@@ -25,6 +25,7 @@ import {
   ArrowUpRight,
   Wallet,
   Truck,
+  Trash2,
 } from 'lucide-react'
 import {
   supabase,
@@ -42,6 +43,7 @@ import { exportarReporteDashboardPDF } from '../utils/pdfGenerator'
 import { esBonoEnBotellas } from '../utils/surtidoHelper'
 import BottleVisual from '../components/BottleVisual'
 import PaginationBar from '../components/PaginationBar'
+import ModalLimpiarBaseDatos from '../components/ModalLimpiarBaseDatos'
 
 const MESES_NOMBRES = [
   'Enero',
@@ -103,6 +105,7 @@ export default function DashboardPage() {
   const [cargando, setCargando] = useState(true)
   const [mensajeExito, setMensajeExito] = useState('')
   const [errorMsg, setErrorMsg] = useState('')
+  const [modalLimpiarAbierto, setModalLimpiarAbierto] = useState(false)
 
   // ================= FILTROS DE TIEMPO (DÍA | MES | AÑO | RANGO) =================
   const ahoraRef = useMemo(() => new Date(), [])
@@ -937,6 +940,18 @@ export default function DashboardPage() {
 
           {/* Botones de acción superior */}
           <div className="flex flex-wrap items-center gap-2">
+            {esAdmin && (
+              <button
+                type="button"
+                onClick={() => setModalLimpiarAbierto(true)}
+                title="Limpiar datos de prueba o reiniciar stocks para pasar a producción"
+                className="h-9 px-3 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/25 text-red-600 dark:text-red-400 text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <Trash2 size={14} />
+                <span>Limpiar Datos</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={cargarTodoDashboard}
@@ -2232,6 +2247,16 @@ export default function DashboardPage() {
             </form>
           </div>
         </div>
+      )}
+
+      {esAdmin && (
+        <ModalLimpiarBaseDatos
+          abierto={modalLimpiarAbierto}
+          onCerrar={() => setModalLimpiarAbierto(false)}
+          onLimpiezaExitosa={async () => {
+            await cargarTodoDashboard()
+          }}
+        />
       )}
     </div>
   )

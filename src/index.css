@@ -300,3 +300,14 @@ html.dark ::-webkit-scrollbar-thumb:hover {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* Bloqueo global del scroll de fondo cuando cualquier modal está abierto (el scroll queda siempre dentro del modal) */
+html:has(.fixed.inset-0.z-50),
+html:has(.fixed.inset-0.z-\[60\]),
+html:has(.fixed.inset-0.z-\[70\]),
+body:has(.fixed.inset-0.z-50),
+body:has(.fixed.inset-0.z-\[60\]),
+body:has(.fixed.inset-0.z-\[70\]) {
+  overflow: hidden !important;
+}
+

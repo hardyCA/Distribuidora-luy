@@ -32,6 +32,24 @@ offlineDb.version(3).stores({
   pedidos_pendientes: '++local_id, &codigo_local, sincronizado, fecha_creacion',
 })
 
+export async function limpiarCacheOfflineLocal({
+  esLimpiezaTotal = false,
+  borrarClientes = false,
+} = {}) {
+  try {
+    await offlineDb.pedidos_pendientes.clear()
+    if (esLimpiezaTotal || borrarClientes) {
+      await offlineDb.clientes_cache.clear()
+    }
+    if (esLimpiezaTotal) {
+      await offlineDb.productos_cache.clear()
+      await offlineDb.marcas_cache.clear()
+    }
+  } catch {
+    // ignore
+  }
+}
+
 /**
  * Sincroniza el catálogo de productos (con su stock de referencia en Tienda Central),
  * la lista de marcas y la lista de clientes desde Supabase hacia Dexie cuando hay señal de internet.

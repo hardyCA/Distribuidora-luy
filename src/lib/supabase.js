@@ -2484,3 +2484,153 @@ export async function consultarResumenCustodiaActiva() {
     ),
   }
 }
+
+async function vaciarCarpetaStorageProductos(carpeta, filtroNombre = null) {
+  try {
+    const { data: items, error } = await supabaseAdmin.storage
+      .from('productos')
+      .list(carpeta, { limit: 500 })
+    if (error || !Array.isArray(items) || items.length === 0) return 0
+
+    const rutas = items
+      .filter((f) => {
+        if (!f?.name || f.name === '.emptyFolderPlaceholder') return false
+        return filtroNombre ? filtroNombre(f.name) : true
+      })
+      .map((f) => `${carpeta}/${f.name}`)
+
+    if (rutas.length === 0) return 0
+    await supabaseAdmin.storage.from('productos').remove(rutas)
+    return rutas.length
+  } catch {
+    return 0
+  }
+}
+
+/**
+ * Limpieza segura de Base de Datos para paso a Producción (SOLO ADMIN).
+ * JAMÁS toca `auth.users`, `perfiles` (usuarios y roles) ni las 2 `ubicaciones` base.
+ *
+ * Modos disponibles:
+ * - `'solo_operaciones_y_stock'`: Pone todos los stocks en 0 y borra ventas, pedidos, créditos y movimientos,
+ *   CONSERVANDO Usuarios/Roles, Marcas, Productos (con fotos y precios) y opcionalmente Clientes.
+ * - `'todo_menos_usuarios'`: Limpia absolutamente todo (ventas, créditos, movimientos, stocks, productos,
+ *   marcas, clientes y archivos de Storage), dejando 100% intactos SOLO Usuarios/Roles y Ubicaciones base.
+ */
+export async function limpiarBaseDatosSistema({
+  modo = 'solo_operaciones_y_stock',
+  borrarClientes = false,
+} = {}) {
+  const esLimpiezaTotal = modo === 'todo_menos_usuarios'
+
+  const tablasALimpiar = esLimpiezaTotal
+    ? [
+        'abonos_credito',
+        'venta_detalles',
+        'ventas',
+        'movimientos_stock',
+        'inventario',
+        'productos',
+        'marcas',
+        'clientes',
+      ]
+    : [
+        'abonos_credito',
+        'venta_detalles',
+        'ventas',
+        'movimientos_stock',
+        'inventario',
+        ...(borrarClientes ? ['clientes'] : []),
+      ]
+
+  // 1. Eliminar registros en orden estricto de llaves foráneas
+  for (const tabla of tablasALimpiar) {
+    const { error } = await supabaseAdmin
+      .from(tabla)
+      .delete()
+      .not('id', 'is', null)
+    if (error) {
+      throw new Error(`No se pudo limpiar la tabla "${tabla}": ${error.message}`)
+    }
+  }
+
+  // 2. Limpiar archivos correspondientes en Storage `productos`
+  if (esLimpiezaTotal) {
+    await Promise.all([
+      vaciarCarpetaStorageProductos('catalogo'),
+      vaciarCarpetaStorageProductos('marcas'),
+      vaciarCarpetaStorageProductos('config'),
+    ])
+  } else {
+    await vaciarCarpetaStorageProductos('config', (name) => {
+      if (name.startsWith('custodia_preventas')) return true
+      if (borrarClientes && name.startsWith('rutas_clientes')) return true
+      return false
+    })
+  }
+
+  // 3. Resetear cachés en memoria y localStorage según el modo elegido
+  _cacheCustodiaMemoria = null
+  _cacheCustodiaTimestamp = 0
+
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.removeItem(CUSTODIA_LOCAL_KEY)
+      if (borrarClientes || esLimpiezaTotal) {
+        localStorage.removeItem(RUTAS_CLIENTES_LOCAL_KEY)
+        localStorage.removeItem('bebidas_cliente_preventa')
+        _cacheRutasCliMemoria = null
+        _cacheRutasCliTimestamp = 0
+      }
+      if (esLimpiezaTotal) {
+        localStorage.removeItem(COSTOS_LOCAL_KEY)
+        localStorage.removeItem(BONIF_LOCAL_KEY)
+        localStorage.removeItem(LOGOS_MARCAS_LOCAL_KEY)
+        _cacheCostosMemoria = null
+        _cacheCostosTimestamp = 0
+        _cacheBonifMemoria = null
+        _cacheBonifTimestamp = 0
+        _cacheLogosMemoria = null
+        _cacheLogosTimestamp = 0
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  // 4. Asegurar que las 2 ubicaciones estructurales base existan siempre
+  const { data: ubicsActuales } = await supabaseAdmin
+    .from('ubicaciones')
+    .select('*')
+  const tieneAlmacen = (ubicsActuales || []).some((u) => u.tipo === 'almacen')
+  const tieneCentral = (ubicsActuales || []).some((u) => u.tipo === 'central')
+  if (!tieneAlmacen) {
+    await supabaseAdmin
+      .from('ubicaciones')
+      .insert([{ nombre: 'Depósito Principal', tipo: 'almacen' }])
+  }
+  if (!tieneCentral) {
+    await supabaseAdmin
+      .from('ubicaciones')
+      .insert([{ nombre: 'Tienda Central', tipo: 'central' }])
+  }
+
+  // 5. Verificar conteos finales e integridad de usuarios/roles
+  const [{ count: perfilesCount }, { count: ubicacionesCount }] =
+    await Promise.all([
+      supabaseAdmin
+        .from('perfiles')
+        .select('*', { count: 'exact', head: true }),
+      supabaseAdmin
+        .from('ubicaciones')
+        .select('*', { count: 'exact', head: true }),
+    ])
+
+  return {
+    ok: true,
+    modo,
+    tablasLimpiadas,
+    usuariosConservados: perfilesCount ?? 0,
+    ubicacionesConservadas: ubicacionesCount ?? 2,
+  }
+}

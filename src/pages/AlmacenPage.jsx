@@ -17,6 +17,7 @@ import {
   ChevronDown,
   ChevronRight,
   ArrowLeft,
+  Trash2,
 } from 'lucide-react'
 import {
   supabase,
@@ -32,6 +33,7 @@ import { useRole } from '../context/RoleContext'
 import BottleVisual from '../components/BottleVisual'
 import PaginationBar from '../components/PaginationBar'
 import { BrandBoxesGrid, BrandActiveBar } from '../components/BrandBoxesGrid'
+import ModalLimpiarBaseDatos from '../components/ModalLimpiarBaseDatos'
 
 const TAMANO_STOCK_TARJETAS = 18
 const TAMANO_STOCK_LISTA = 25
@@ -74,8 +76,10 @@ function formatearDesgloseMovimiento(paqRaw, botRaw, totalRaw, unidadesPorPaquet
 }
 
 export default function AlmacenPage() {
-  const { rolActual, infoRol, usuarioActual } = useRole()
-  const puedeOperarAlmacen = rolActual === 'admin' || rolActual === 'almacen'
+  const { rolActual, esCuentaAdmin, infoRol, usuarioActual } = useRole()
+  const esAdmin = rolActual === 'admin' || esCuentaAdmin
+  const puedeOperarAlmacen = esAdmin || rolActual === 'almacen'
+  const [modalLimpiarAbierto, setModalLimpiarAbierto] = useState(false)
 
   const [productos, setProductos] = useState([])
   const [marcasTabla, setMarcasTabla] = useState([])
@@ -213,6 +217,23 @@ export default function AlmacenPage() {
   useEffect(() => {
     cargarDatosAlmacen()
   }, [cargarDatosAlmacen])
+
+  // Cerrar el modal con tecla Escape y bloquear scroll de fondo explícitamente
+  useEffect(() => {
+    if (!modalTipo) return undefined
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const onKeyDown = (ev) => {
+      if (ev.key === 'Escape' && !procesando) {
+        setModalTipo(null)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.body.style.overflow = prevOverflow
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [modalTipo, procesando])
 
   useEffect(() => {
     if (pestanaActiva === 'historial') {
@@ -830,6 +851,18 @@ export default function AlmacenPage() {
             >
               <RefreshCw size={15} className={cargando ? 'animate-spin' : ''} />
             </button>
+
+            {esAdmin && (
+              <button
+                type="button"
+                onClick={() => setModalLimpiarAbierto(true)}
+                title="Reiniciar todos los stocks a 0 o limpiar datos para producción"
+                className="h-9 px-3 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/25 text-red-600 dark:text-red-400 text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <Trash2 size={14} />
+                <span>Limpiar Stocks / Datos</span>
+              </button>
+            )}
 
             {puedeOperarAlmacen && (
               <>
@@ -1734,12 +1767,20 @@ export default function AlmacenPage() {
         </div>
       )}
 
-      {/* ================= MODAL VISUAL DE ENTRADA / TRASPASO (SENIOR UX/UI) ================= */}
+      {/* ================= MODAL VISUAL DE ENTRADA / TRASPASO (SCROLL INTERNO FIJO Y CABECERA/PIE SIEMPRE VISIBLES) ================= */}
       {puedeOperarAlmacen && modalTipo && (
-        <div className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-[#161922] rounded-2xl border border-slate-200/90 dark:border-white/10 shadow-2xl max-w-lg w-full overflow-hidden">
-            {/* Cabecera limpia del modal */}
-            <div className="px-5 py-4 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-3">
+        <div
+          onClick={() => {
+            if (!procesando) setModalTipo(null)
+          }}
+          className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overscroll-contain"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-[#161922] rounded-2xl border border-slate-200/90 dark:border-white/10 shadow-2xl max-w-lg w-full max-h-[88dvh] flex flex-col overflow-hidden"
+          >
+            {/* Cabecera fija del modal (siempre visible arriba con botón X) */}
+            <div className="shrink-0 px-5 py-3.5 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <div
                   className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
@@ -1771,13 +1812,19 @@ export default function AlmacenPage() {
               <button
                 type="button"
                 onClick={() => setModalTipo(null)}
-                className="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 inline-flex items-center justify-center transition cursor-pointer"
+                title="Cerrar ventana"
+                className="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/10 inline-flex items-center justify-center transition cursor-pointer shrink-0"
               >
-                <X size={16} />
+                <X size={17} />
               </button>
             </div>
 
-            <form onSubmit={ejecutarMovimientoRPC} className="p-5 space-y-4">
+            <form
+              onSubmit={ejecutarMovimientoRPC}
+              className="flex-1 min-h-0 flex flex-col overflow-hidden"
+            >
+              {/* Cuerpo desplazable únicamente dentro del modal */}
+              <div className="flex-1 overflow-y-auto overscroll-contain p-5 space-y-4">
               {errorModal && (
                 <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/25 text-xs text-red-600 dark:text-red-300 font-medium flex items-center gap-2">
                   <AlertTriangle size={15} className="shrink-0" />
@@ -2220,8 +2267,10 @@ export default function AlmacenPage() {
                 </div>
               )}
 
-              {/* Pie de acciones */}
-              <div className="pt-3 border-t border-slate-200/80 dark:border-white/[0.08] flex items-center justify-end gap-2">
+              </div>
+
+              {/* Pie de acciones fijo abajo (siempre visible sin necesidad de bajar todo el scroll) */}
+              <div className="shrink-0 px-5 py-3.5 bg-slate-50/90 dark:bg-[#11141B] border-t border-slate-200/80 dark:border-white/[0.08] flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setModalTipo(null)}
@@ -2256,6 +2305,16 @@ export default function AlmacenPage() {
             </form>
           </div>
         </div>
+      )}
+
+      {esAdmin && (
+        <ModalLimpiarBaseDatos
+          abierto={modalLimpiarAbierto}
+          onCerrar={() => setModalLimpiarAbierto(false)}
+          onLimpiezaExitosa={async () => {
+            await cargarDatosAlmacen()
+          }}
+        />
       )}
     </div>
   )

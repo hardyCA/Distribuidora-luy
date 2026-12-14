@@ -1110,10 +1110,18 @@ export default function ClientesPage() {
 
       {/* ================= 2. MODAL DE REGISTRO RÁPIDO CON CAPTURA GPS (+ NUEVO CLIENTE) ================= */}
       {modalAbierto && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xl max-w-xl w-full overflow-hidden">
+        <div
+          onClick={() => {
+            if (!guardando) setModalAbierto(false)
+          }}
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overscroll-contain"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl border border-slate-200/90 shadow-xl max-w-xl w-full max-h-[88dvh] flex flex-col overflow-hidden"
+          >
             {/* Cabecera del Modal */}
-            <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+            <div className="shrink-0 px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <Users className="w-5 h-5 text-amber-400" />
                 <div>
@@ -1138,7 +1146,7 @@ export default function ClientesPage() {
 
             <form
               onSubmit={guardarCliente}
-              className="p-5 sm:p-6 space-y-4 max-h-[85vh] overflow-y-auto"
+              className="p-5 sm:p-6 space-y-4 flex-1 overflow-y-auto overscroll-contain"
             >
               {errorModal && (
                 <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-semibold flex items-center gap-2">
