@@ -330,7 +330,14 @@ test.describe.serial('Verificación E2E Completa del Sistema BevFlow', () => {
     await loginEnUI(page, E2E_ADMIN.login, E2E_ADMIN.password)
     await page.goto('/almacen')
 
-    // Entrar a la caja de marca "Opal E2E"
+    // Nivel 0: Entrar primero a la tarjeta de "Almacén"
+    await page
+      .locator('button')
+      .filter({ hasText: 'Entrar a Almacén' })
+      .first()
+      .click()
+
+    // Nivel 1: Entrar a la caja de marca "Opal E2E"
     await page.locator('button').filter({ hasText: 'Opal E2E' }).first().click()
 
     const stockCard = page
@@ -366,8 +373,9 @@ test.describe.serial('Verificación E2E Completa del Sistema BevFlow', () => {
       .getByRole('button', { name: 'Confirmar Traspaso' })
       .click()
 
-    // Verificar balances exactos: Depósito = 4 Paq (24 bot.) y Tienda Central = 6 Paq (36 bot.)
+    // Verificar balances exactos: Almacén = 4 Paq (24 bot.) y al cambiar a Tienda Central = 6 Paq (36 bot.)
     await expect(stockCard).toContainText('4 Paq')
+    await page.getByRole('button', { name: 'Tienda Central', exact: true }).click()
     await expect(stockCard).toContainText('6 Paq')
 
     const { data: invRows } = await adminDb

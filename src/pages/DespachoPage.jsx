@@ -30,6 +30,8 @@ import {
   ArrowLeft,
   ChevronRight,
   Store,
+  Navigation,
+  Map as MapIcon,
 } from 'lucide-react'
 import {
   supabase,
@@ -55,6 +57,10 @@ import {
   generarPDFRendicionPreventista,
 } from '../utils/pdfGenerator'
 import PaginationBar from '../components/PaginationBar'
+import DeliveryRouteMap, {
+  tieneCoordenadasGpsValidas,
+  obtenerUrlNavegacionGoogleMaps,
+} from '../components/DeliveryRouteMap'
 
 const TAMANO_PAGINA_TIENDAS = 16
 
@@ -174,7 +180,7 @@ export default function DespachoPage() {
         saldo_credito,
         fecha_pedido,
         fecha_entrega,
-        clientes (id, nombre, telefono, direccion),
+        clientes (id, nombre, telefono, direccion, latitud, longitud),
         perfiles:vendedor_id (id, nombre, rol),
         venta_detalles (
           id,
@@ -311,6 +317,9 @@ export default function DespachoPage() {
   useEffect(() => {
     setPaginaTiendas(1)
   }, [preventistaSel, etapaFiltro, fechaFiltro, busquedaCliente])
+
+  const [mostrarMapaRuta, setMostrarMapaRuta] = useState(false)
+  const [pedidoEnfocadoMapaId, setPedidoEnfocadoMapaId] = useState(null)
 
   useEffect(() => {
     cargarDespacho()
@@ -1334,6 +1343,25 @@ export default function DespachoPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:ml-auto">
+              <button
+                type="button"
+                onClick={() => {
+                  setMostrarMapaRuta((prev) => !prev)
+                  setPedidoEnfocadoMapaId(null)
+                }}
+                className={`h-9 px-3 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer flex-1 sm:flex-initial ${
+                  mostrarMapaRuta
+                    ? 'bg-amber-500 text-slate-950 shadow-2xs'
+                    : 'bg-slate-100 dark:bg-white/[0.06] hover:bg-slate-200/70 dark:hover:bg-white/[0.12] text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                <MapIcon
+                  size={14}
+                  className={mostrarMapaRuta ? 'text-slate-950' : 'text-amber-500'}
+                />
+                <span>{mostrarMapaRuta ? 'Ocultar Mapa' : 'Mapa Ruta'}</span>
+              </button>
+
               {/* Acciones Etapa 1: Hoja de Carga + Entregar Toda la Carga */}
               {etapaFiltro === 'pendiente_alistar' && (
                 <>
@@ -1466,6 +1494,16 @@ export default function DespachoPage() {
               )}
             </div>
           </div>
+
+          {mostrarMapaRuta && (
+            <DeliveryRouteMap
+              pedidos={camionActivo.pedidos}
+              pedidoEnfocadoId={pedidoEnfocadoMapaId}
+              onCobrarPedido={(ped) => abrirModalLiquidacion(ped)}
+              onCerrar={() => setMostrarMapaRuta(false)}
+              titulo={`Entregas en Ruta — ${camionActivo.nombre}`}
+            />
+          )}
 
           {/* Barra resumen compacta de arqueo en Etapa 3 */}
           {etapaFiltro === 'cobrado_preventista' && (
@@ -1839,6 +1877,8 @@ export default function DespachoPage() {
                   const custodia = ped.info_custodia || {}
                   const puedeCancelar =
                     etapa !== 'rendido_dueno' || esAdmin
+                  const tieneGps = tieneCoordenadasGpsValidas(clienteObj)
+                  const urlMaps = obtenerUrlNavegacionGoogleMaps(clienteObj)
 
                   return (
                     <article
@@ -2052,7 +2092,7 @@ export default function DespachoPage() {
                             <Download size={14} />
                           </button>
 
-                          <a
+                           <a
                             href={generarUrlWhatsAppPedido(
                               ped,
                               clienteObj,
@@ -2066,6 +2106,19 @@ export default function DespachoPage() {
                           >
                             <MessageCircle size={14} />
                           </a>
+
+                          {tieneGps && (
+                            <a
+                              href={urlMaps}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title="Cómo llegar en Google Maps (GPS)"
+                              className="h-8.5 px-2.5 rounded-xl bg-blue-600/15 hover:bg-blue-600/25 text-blue-700 dark:text-blue-300 text-xs font-extrabold inline-flex items-center gap-1 transition no-underline"
+                            >
+                              <Navigation size={13} />
+                              <span>Cómo llegar</span>
+                            </a>
+                          )}
                         </div>
 
                         <div className="flex items-center gap-1.5 ml-auto">

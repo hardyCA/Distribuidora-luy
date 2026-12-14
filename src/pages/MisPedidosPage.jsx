@@ -24,6 +24,9 @@ import {
   Printer,
   Trash2,
   X,
+  MapPin,
+  Navigation,
+  Map as MapIcon,
 } from 'lucide-react'
 import {
   supabase,
@@ -41,6 +44,10 @@ import {
 } from '../utils/pdfGenerator'
 import { useRole } from '../context/RoleContext'
 import PaginationBar from '../components/PaginationBar'
+import DeliveryRouteMap, {
+  tieneCoordenadasGpsValidas,
+  obtenerUrlNavegacionGoogleMaps,
+} from '../components/DeliveryRouteMap'
 import {
   esBonoEnBotellas,
   calcularResumenCargaFisicaDetalles,
@@ -77,6 +84,8 @@ export default function MisPedidosPage() {
   const [errorCobro, setErrorCobro] = useState('')
   const [pedidoCancelar, setPedidoCancelar] = useState(null)
   const [cancelandoPedido, setCancelandoPedido] = useState(false)
+  const [mostrarMapaEntregas, setMostrarMapaEntregas] = useState(false)
+  const [pedidoEnfocadoMapaId, setPedidoEnfocadoMapaId] = useState(null)
 
   const selectColumnasPedido = `
     id,
@@ -91,7 +100,7 @@ export default function MisPedidosPage() {
     saldo_credito,
     fecha_pedido,
     fecha_entrega,
-    clientes (id, nombre, telefono, direccion),
+    clientes (id, nombre, telefono, direccion, latitud, longitud),
     perfiles:vendedor_id (id, nombre, rol),
     venta_detalles (
       id,
@@ -530,6 +539,32 @@ export default function MisPedidosPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {pedidosFiltrados.filter((p) => p.tipo !== 'cotizacion').length >
+              0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMostrarMapaEntregas((prev) => !prev)
+                  setPedidoEnfocadoMapaId(null)
+                }}
+                className={`h-9 px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                  mostrarMapaEntregas
+                    ? 'bg-amber-500 text-slate-950 border-amber-500 shadow-2xs'
+                    : 'bg-white dark:bg-[#161922] border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.06]'
+                }`}
+              >
+                <MapIcon
+                  size={15}
+                  className={
+                    mostrarMapaEntregas ? 'text-slate-950' : 'text-amber-500'
+                  }
+                />
+                <span>
+                  {mostrarMapaEntregas ? 'Ocultar Mapa' : 'Mapa de Entregas'}
+                </span>
+              </button>
+            )}
+
             {pedidosFiltrados.filter((p) => !p._esOffline && p.tipo !== 'cotizacion').length >
               0 && (
               <button
@@ -798,6 +833,17 @@ export default function MisPedidosPage() {
         </div>
       </div>
 
+      {/* ================= MAPA INTERACTIVO DE ENTREGAS EN RUTA ================= */}
+      {mostrarMapaEntregas && !cargando && (
+        <DeliveryRouteMap
+          pedidos={pedidosFiltrados}
+          pedidoEnfocadoId={pedidoEnfocadoMapaId}
+          onCobrarPedido={(ped) => abrirModalCobroCliente(ped)}
+          onCerrar={() => setMostrarMapaEntregas(false)}
+          titulo="Mapa de Mis Entregas"
+        />
+      )}
+
       {/* ================= LISTADO DE PEDIDOS ================= */}
       {cargando ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -838,6 +884,8 @@ export default function MisPedidosPage() {
               detalles,
               vendedorNombre
             )
+            const tieneGps = tieneCoordenadasGpsValidas(clienteObj)
+            const urlMaps = obtenerUrlNavegacionGoogleMaps(clienteObj)
 
             return (
               <div
@@ -1037,6 +1085,35 @@ export default function MisPedidosPage() {
                         <Trash2 className="w-3.5 h-3.5" />
                         <span>Cancelar</span>
                       </button>
+                    )}
+
+                    {tieneGps && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPedidoEnfocadoMapaId(ped.id)
+                            setMostrarMapaEntregas(true)
+                            window.scrollTo({ top: 0, behavior: 'smooth' })
+                          }}
+                          title="Ver este cliente en el Mapa de Entregas"
+                          className="h-9 px-2.5 rounded-xl bg-amber-500/12 hover:bg-amber-500/20 text-amber-800 dark:text-amber-300 text-xs font-bold inline-flex items-center gap-1 transition cursor-pointer"
+                        >
+                          <MapPin className="w-3.5 h-3.5 text-amber-500" />
+                          <span>Mapa</span>
+                        </button>
+
+                        <a
+                          href={urlMaps}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title="Abrir navegación GPS paso a paso en Google Maps"
+                          className="h-9 px-3 rounded-xl bg-blue-600/15 hover:bg-blue-600/25 text-blue-700 dark:text-blue-300 text-xs font-extrabold inline-flex items-center gap-1.5 transition no-underline"
+                        >
+                          <Navigation className="w-3.5 h-3.5" />
+                          <span>Cómo llegar</span>
+                        </a>
+                      </>
                     )}
 
                     <button

@@ -15,6 +15,7 @@ import {
   Plus,
   Minus,
   ChevronDown,
+  ChevronRight,
   ArrowLeft,
 } from 'lucide-react'
 import {
@@ -91,6 +92,8 @@ export default function AlmacenPage() {
   // Modo visual en Stock: 'tarjetas' (con protagonismo de imagen) | 'lista' (tabla limpia con miniatura)
   const [vistaStock, setVistaStock] = useState('tarjetas')
 
+  // Nivel 0 en Stock: elegir entre las 2 tarjetas principales ('almacen' | 'central' | null)
+  const [ubicacionActiva, setUbicacionActiva] = useState(null)
   // Buscador y navegación por Cajas de Marca (`null` = vista de cajas de marcas; `'TODAS'` = ver todo junto)
   const [busqueda, setBusqueda] = useState('')
   const [marcaSeleccionada, setMarcaSeleccionada] = useState(null)
@@ -265,8 +268,56 @@ export default function AlmacenPage() {
     return Array.from(setMarcas).sort((a, b) => a.localeCompare(b, 'es'))
   }, [marcasTabla, productos])
 
-  // Cajas de Marcas con resumen real de stock y Logo oficial o Nombre Grande (Nivel 1 en Almacén)
+  // Resumen global para las 2 Cards principales: 1) Almacén y 2) Tienda Central
+  const resumenUbicaciones = useMemo(() => {
+    let paqAlmacen = 0
+    let botAlmacen = 0
+    let conStockAlmacen = 0
+
+    let paqCentral = 0
+    let botCentral = 0
+    let conStockCentral = 0
+    let faltantesCentralConAlmacen = 0
+
+    productos.forEach((p) => {
+      const unidPaq = Math.max(1, Number(p.unidades_por_paquete) || 6)
+      const st = stockPorProducto[p.id] || { almacen: 0, central: 0 }
+
+      if (st.almacen > 0) {
+        conStockAlmacen += 1
+        paqAlmacen += Math.floor(st.almacen / unidPaq)
+        botAlmacen += st.almacen % unidPaq
+      }
+
+      if (st.central > 0) {
+        conStockCentral += 1
+        paqCentral += Math.floor(st.central / unidPaq)
+        botCentral += st.central % unidPaq
+      } else if (st.almacen > 0) {
+        faltantesCentralConAlmacen += 1
+      }
+    })
+
+    const fmt = (paq, bot) => {
+      if (paq > 0 && bot > 0) return `${paq} Paq + ${bot} Bot`
+      if (paq > 0) return `${paq} Paq`
+      if (bot > 0) return `${bot} Bot`
+      return 'Sin stock'
+    }
+
+    return {
+      totalBebidas: productos.length,
+      almacenTexto: fmt(paqAlmacen, botAlmacen),
+      conStockAlmacen,
+      centralTexto: fmt(paqCentral, botCentral),
+      conStockCentral,
+      faltantesCentralConAlmacen,
+    }
+  }, [productos, stockPorProducto])
+
+  // Cajas de Marcas filtradas exclusivamente según la ubicación elegida ('almacen' o 'central')
   const tarjetasMarcasStock = useMemo(() => {
+    const esVistaCentral = ubicacionActiva === 'central'
     return marcasDisponibles.map((nombreMarca) => {
       const prodsMarca = productos.filter(
         (p) => (p.marca || '').trim() === nombreMarca
@@ -279,22 +330,24 @@ export default function AlmacenPage() {
 
       let totalPaquetesMarca = 0
       let totalBotellasSueltasMarca = 0
-      let sinCentralCount = 0
+      let sinStockUbicacionCount = 0
 
       prodsMarca.forEach((p) => {
         const unidPaq = Math.max(1, Number(p.unidades_por_paquete) || 6)
         const st = stockPorProducto[p.id] || { almacen: 0, central: 0 }
-        const totUnid = st.almacen + st.central
-        totalPaquetesMarca += Math.floor(totUnid / unidPaq)
-        totalBotellasSueltasMarca += totUnid % unidPaq
-        if (st.central <= 0) sinCentralCount += 1
+        const unidUbic = esVistaCentral ? st.central : st.almacen
+        totalPaquetesMarca += Math.floor(unidUbic / unidPaq)
+        totalBotellasSueltasMarca += unidUbic % unidPaq
+        if (unidUbic <= 0) sinStockUbicacionCount += 1
       })
 
       let resumenStockMarca = 'Sin stock'
-      if (totalPaquetesMarca > 0) {
-        resumenStockMarca = `${totalPaquetesMarca} paq total`
+      if (totalPaquetesMarca > 0 && totalBotellasSueltasMarca > 0) {
+        resumenStockMarca = `${totalPaquetesMarca} Paq + ${totalBotellasSueltasMarca} Bot`
+      } else if (totalPaquetesMarca > 0) {
+        resumenStockMarca = `${totalPaquetesMarca} Paq`
       } else if (totalBotellasSueltasMarca > 0) {
-        resumenStockMarca = `${totalBotellasSueltasMarca} bot total`
+        resumenStockMarca = `${totalBotellasSueltasMarca} Bot`
       }
 
       return {
@@ -303,16 +356,28 @@ export default function AlmacenPage() {
         cantidadProductos: prodsMarca.length,
         subtituloExtra: prodsMarca.length > 0 ? resumenStockMarca : '',
         alertaTexto:
-          prodsMarca.length > 0 && sinCentralCount > 0
-            ? `${sinCentralCount} sin Central`
+          esVistaCentral && prodsMarca.length > 0 && sinStockUbicacionCount > 0
+            ? `${sinStockUbicacionCount} sin stock`
             : '',
         alertaTipo: 'warning',
       }
     })
-  }, [marcasDisponibles, marcasTabla, mapaLogosMarcas, productos, stockPorProducto])
+  }, [
+    marcasDisponibles,
+    marcasTabla,
+    mapaLogosMarcas,
+    productos,
+    stockPorProducto,
+    ubicacionActiva,
+  ])
 
+  const mostrarTarjetasUbicaciones =
+    pestanaActiva === 'stock' && ubicacionActiva === null
   const mostrarCajasMarcasStock =
-    pestanaActiva === 'stock' && marcaSeleccionada === null && !busqueda.trim()
+    pestanaActiva === 'stock' &&
+    ubicacionActiva !== null &&
+    marcaSeleccionada === null &&
+    !busqueda.trim()
 
   // Productos filtrados en tiempo real
   const productosFiltrados = useMemo(() => {
@@ -723,7 +788,9 @@ export default function AlmacenPage() {
 
           {/* Derecha: Acciones principales claras y con alto contraste en Dark/Light */}
           <div className="flex flex-wrap items-center gap-2">
-            {pestanaActiva === 'stock' && !mostrarCajasMarcasStock && (
+            {pestanaActiva === 'stock' &&
+              !mostrarTarjetasUbicaciones &&
+              !mostrarCajasMarcasStock && (
               <div
                 className="inline-flex items-center p-0.5 rounded-xl bg-white dark:bg-[#161922] border border-slate-200/80 dark:border-white/[0.08]"
                 title="Cambiar vista"
@@ -788,7 +855,76 @@ export default function AlmacenPage() {
           </div>
         </div>
 
-        {/* Fila de Buscador + Controles contextuales */}
+        {/* Barra de Ubicación Activa cuando ya entró a Almacén o a Tienda Central */}
+        {pestanaActiva === 'stock' && !mostrarTarjetasUbicaciones && (
+          <div className="flex flex-wrap items-center justify-between gap-2.5 p-2.5 sm:px-3.5 rounded-2xl bg-white dark:bg-[#161922] border border-slate-200/85 dark:border-white/[0.08]">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setUbicacionActiva(null)
+                  setMarcaSeleccionada(null)
+                  setBusqueda('')
+                  setPaginaStock(1)
+                }}
+                className="h-8.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.07] dark:hover:bg-white/[0.13] text-slate-800 dark:text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer shrink-0"
+              >
+                <ArrowLeft size={14} className="text-amber-500 stroke-[2.5]" />
+                <span>Ubicaciones</span>
+              </button>
+
+              <div className="flex items-center gap-2 min-w-0">
+                {ubicacionActiva === 'almacen' ? (
+                  <Warehouse size={16} className="text-amber-500 shrink-0" />
+                ) : (
+                  <Store size={16} className="text-emerald-500 shrink-0" />
+                )}
+                <span className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
+                  {ubicacionActiva === 'almacen'
+                    ? 'Stock de Almacén (Depósito)'
+                    : 'Stock de Tienda Central'}
+                </span>
+              </div>
+            </div>
+
+            {/* Cambio rápido en 1 toque entre Almacén y Tienda Central sin perder la marca abierta */}
+            <div className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-[#11141B] border border-slate-200/70 dark:border-white/[0.07] ml-auto">
+              <button
+                type="button"
+                onClick={() => {
+                  setUbicacionActiva('almacen')
+                  setPaginaStock(1)
+                }}
+                className={`h-7.5 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                  ubicacionActiva === 'almacen'
+                    ? 'bg-amber-500 text-slate-950 shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Warehouse size={13} />
+                <span>Almacén</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setUbicacionActiva('central')
+                  setPaginaStock(1)
+                }}
+                className={`h-7.5 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                  ubicacionActiva === 'central'
+                    ? 'bg-emerald-500 text-slate-950 shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Store size={13} />
+                <span>Tienda Central</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Fila de Buscador + Controles contextuales (Oculto cuando está en las 2 Cards iniciales para CERO ruido) */}
+        {!mostrarTarjetasUbicaciones && (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-0.5">
           <div className="flex items-center gap-2 w-full sm:w-auto">
             <div className="relative flex-1 sm:w-72">
@@ -807,7 +943,9 @@ export default function AlmacenPage() {
                 placeholder={
                   marcaSeleccionada && marcaSeleccionada !== 'TODAS'
                     ? `Buscar en ${marcaSeleccionada}...`
-                    : 'Buscar bebida o sabor directo...'
+                    : ubicacionActiva === 'central'
+                    ? 'Buscar bebida en Tienda Central...'
+                    : 'Buscar bebida en Almacén...'
                 }
                 className="w-full h-9 pl-9 pr-8 rounded-xl bg-white dark:bg-[#161922] border border-slate-200/80 dark:border-white/[0.08] text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-amber-500/60 transition"
               />
@@ -890,9 +1028,12 @@ export default function AlmacenPage() {
             </div>
           )}
         </div>
+        )}
 
         {/* Barra de retorno `← Marcas` cuando estamos dentro de una marca en Stock */}
-        {pestanaActiva === 'stock' && !mostrarCajasMarcasStock && (
+        {pestanaActiva === 'stock' &&
+          !mostrarTarjetasUbicaciones &&
+          !mostrarCajasMarcasStock && (
           <BrandActiveBar
             marcaActiva={
               marcaSeleccionada || `Resultados para "${busqueda.trim()}"`
@@ -936,16 +1077,130 @@ export default function AlmacenPage() {
         </div>
       )}
 
-      {/* ================= PESTAÑA 1: STOCK POR MARCAS (CAJAS DE MARCAS -> BEBIDAS) ================= */}
+      {/* ================= PESTAÑA 1: STOCK (NIVEL 0: 2 CARDS UBICACIÓN -> NIVEL 1: MARCAS -> NIVEL 2: BEBIDAS) ================= */}
       {pestanaActiva === 'stock' ? (
         cargando ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3.5">
-            {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {[1, 2].map((n) => (
               <div
                 key={n}
-                className="bg-white dark:bg-[#161922] border border-slate-200/70 dark:border-white/[0.06] rounded-2xl p-4 h-44 animate-pulse"
+                className="bg-white dark:bg-[#161922] border border-slate-200/70 dark:border-white/[0.06] rounded-2xl p-6 h-52 animate-pulse"
               />
             ))}
+          </div>
+        ) : mostrarTarjetasUbicaciones ? (
+          /* NIVEL 0: DOS CARDS CLARAS E INTUITIVAS (1. ALMACÉN  |  2. TIENDA CENTRAL) */
+          <div className="space-y-3">
+            <p className="text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 px-0.5">
+              Selecciona qué inventario deseas ver o administrar
+            </p>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* CARD 1: ALMACÉN (DEPÓSITO PRINCIPAL) */}
+              <button
+                type="button"
+                onClick={() => {
+                  setUbicacionActiva('almacen')
+                  setMarcaSeleccionada(null)
+                  setBusqueda('')
+                  setPaginaStock(1)
+                }}
+                className="group text-left rounded-2xl bg-white dark:bg-[#161922] border-2 border-slate-200/90 dark:border-white/[0.08] hover:border-amber-500 dark:hover:border-amber-500/80 shadow-2xs hover:shadow-lg p-5 sm:p-6 flex flex-col justify-between gap-5 transition-all cursor-pointer"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3.5">
+                    <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                      <Warehouse size={24} />
+                    </div>
+                    <div>
+                      <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-colors">
+                        Almacén
+                      </h2>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Depósito Principal · Entradas de fábrica y reservas
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-slate-50/90 dark:bg-[#11141B] border border-slate-200/70 dark:border-white/[0.06] flex items-center justify-between gap-3 tabular-nums">
+                  <div>
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Stock Total en Almacén
+                    </div>
+                    <div className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white mt-0.5">
+                      {resumenUbicaciones.almacenTexto}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <span className="inline-block px-2.5 py-1 rounded-lg bg-amber-500/12 text-amber-700 dark:text-amber-300 text-xs font-bold">
+                      {resumenUbicaciones.conStockAlmacen} de{' '}
+                      {resumenUbicaciones.totalBebidas} bebidas con stock
+                    </span>
+                  </div>
+                </div>
+
+                <div className="w-full h-10 px-4 rounded-xl bg-amber-500 group-hover:bg-amber-400 text-slate-950 text-xs sm:text-sm font-extrabold flex items-center justify-between transition">
+                  <span>Entrar a Almacén</span>
+                  <ChevronRight size={17} className="stroke-[2.6]" />
+                </div>
+              </button>
+
+              {/* CARD 2: TIENDA CENTRAL */}
+              <button
+                type="button"
+                onClick={() => {
+                  setUbicacionActiva('central')
+                  setMarcaSeleccionada(null)
+                  setBusqueda('')
+                  setPaginaStock(1)
+                }}
+                className="group text-left rounded-2xl bg-white dark:bg-[#161922] border-2 border-slate-200/90 dark:border-white/[0.08] hover:border-emerald-500 dark:hover:border-emerald-500/80 shadow-2xs hover:shadow-lg p-5 sm:p-6 flex flex-col justify-between gap-5 transition-all cursor-pointer"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3.5">
+                    <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                      <Store size={24} />
+                    </div>
+                    <div>
+                      <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
+                        Tienda Central
+                      </h2>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Stock listo para ventas en mostrador y despacho a rutas
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-slate-50/90 dark:bg-[#11141B] border border-slate-200/70 dark:border-white/[0.06] flex items-center justify-between gap-3 tabular-nums">
+                  <div>
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Stock Total en Tienda
+                    </div>
+                    <div className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white mt-0.5">
+                      {resumenUbicaciones.centralTexto}
+                    </div>
+                  </div>
+                  <div className="text-right space-y-1">
+                    <span className="inline-block px-2.5 py-1 rounded-lg bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
+                      {resumenUbicaciones.conStockCentral} de{' '}
+                      {resumenUbicaciones.totalBebidas} bebidas con stock
+                    </span>
+                    {resumenUbicaciones.faltantesCentralConAlmacen > 0 && (
+                      <div className="text-[11px] font-bold text-amber-600 dark:text-amber-400">
+                        {resumenUbicaciones.faltantesCentralConAlmacen} para traspasar de Almacén
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="w-full h-10 px-4 rounded-xl bg-emerald-500 group-hover:bg-emerald-400 text-slate-950 text-xs sm:text-sm font-extrabold flex items-center justify-between transition">
+                  <span>Entrar a Tienda Central</span>
+                  <ChevronRight size={17} className="stroke-[2.6]" />
+                </div>
+              </button>
+            </div>
           </div>
         ) : mostrarCajasMarcasStock ? (
           <BrandBoxesGrid
@@ -958,15 +1213,23 @@ export default function AlmacenPage() {
               setMarcaSeleccionada('TODAS')
               setPaginaStock(1)
             }}
-            tituloSeccion="Stock agrupado por marca"
-            textoVerTodas="Ver todo el stock"
+            tituloSeccion={
+              ubicacionActiva === 'central'
+                ? 'Marcas en Tienda Central'
+                : 'Marcas en Almacén'
+            }
+            textoVerTodas={
+              ubicacionActiva === 'central'
+                ? 'Ver todas las bebidas en Tienda'
+                : 'Ver todas las bebidas en Almacén'
+            }
           />
         ) : productosFiltrados.length === 0 ? (
           <div className="bg-white dark:bg-[#161922] rounded-2xl border border-slate-200/80 dark:border-white/[0.06] p-10 text-center text-sm text-slate-400">
             No se encontraron bebidas para el filtro seleccionado.
           </div>
         ) : vistaStock === 'tarjetas' ? (
-          /* VISTA EN TARJETAS VISUALES (Mismo lenguaje de diseño de Despacho y Productos) */
+          /* VISTA EN TARJETAS FOCALIZADA AL 100% EN LA UBICACIÓN ELEGIDA (CERO CONFUSIÓN) */
           <div className="space-y-3.5">
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
               {productosFiltrados
@@ -977,12 +1240,22 @@ export default function AlmacenPage() {
                 .map((prod) => {
               const unidPaq = Math.max(1, Number(prod.unidades_por_paquete) || 6)
               const st = stockPorProducto[prod.id] || { almacen: 0, central: 0 }
-              const textoDeposito = formatearCantidadesLimpio(st.almacen, unidPaq)
-              const textoCentral = formatearCantidadesLimpio(st.central, unidPaq)
+              const esVistaCentral = ubicacionActiva === 'central'
+              const unidadesUbicacion = esVistaCentral ? st.central : st.almacen
+              const textoStockUbicacion = formatearCantidadesLimpio(
+                unidadesUbicacion,
+                unidPaq
+              )
+              const textoDepositoAux = formatearCantidadesLimpio(
+                st.almacen,
+                unidPaq
+              )
 
-              const sinCentral = st.central <= 0
-              const bajoCentral = st.central > 0 && st.central < unidPaq * 2
-              const sugerirTraspaso = (sinCentral || bajoCentral) && st.almacen > 0
+              const sinStockUbicacion = unidadesUbicacion <= 0
+              const stockBajoUbicacion =
+                unidadesUbicacion > 0 && unidadesUbicacion < unidPaq * 2
+              const sugerirTraspaso =
+                (st.central <= 0 || st.central < unidPaq * 2) && st.almacen > 0
 
               return (
                 <div
@@ -1030,80 +1303,100 @@ export default function AlmacenPage() {
                     </div>
                   </div>
 
-                  {/* Comparativa limpia: Depósito vs Tienda Central */}
-                  <div className="grid grid-cols-2 gap-2.5 pt-3 border-t border-slate-100 dark:border-white/[0.06] tabular-nums">
-                    <div className="rounded-xl bg-slate-50/80 dark:bg-white/[0.025] px-3 py-2">
-                      <div className="text-[11px] font-medium text-slate-400 dark:text-slate-500 flex items-center gap-1.5">
-                        <Warehouse size={12} />
-                        <span>Depósito</span>
+                  {/* UN SOLO RECUADRO LIMPIO Y GRANDE DE LA UBICACIÓN ACTUAL (CERO CONFUSIÓN) */}
+                  <div className="pt-3 border-t border-slate-100 dark:border-white/[0.06] tabular-nums">
+                    <div className="rounded-xl bg-slate-50/90 dark:bg-[#11141B] border border-slate-200/70 dark:border-white/[0.05] px-3.5 py-2.5 flex items-center justify-between gap-2">
+                      <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                        {esVistaCentral ? (
+                          <>
+                            <span
+                              className={`w-2 h-2 rounded-full shrink-0 ${
+                                sinStockUbicacion
+                                  ? 'bg-red-500'
+                                  : stockBajoUbicacion
+                                  ? 'bg-amber-500'
+                                  : 'bg-emerald-500'
+                              }`}
+                            />
+                            <span>Stock en Tienda Central</span>
+                          </>
+                        ) : (
+                          <>
+                            <Warehouse size={14} className="text-amber-500" />
+                            <span>Stock en Almacén</span>
+                          </>
+                        )}
                       </div>
-                      <div
-                        className={`text-sm font-bold mt-0.5 ${
-                          st.almacen > 0
-                            ? 'text-slate-900 dark:text-slate-100'
-                            : 'text-slate-400 dark:text-slate-600 font-medium'
-                        }`}
-                      >
-                        {textoDeposito}
-                      </div>
-                    </div>
 
-                    <div className="rounded-xl bg-slate-50/80 dark:bg-white/[0.025] px-3 py-2">
-                      <div className="text-[11px] font-medium text-slate-400 dark:text-slate-500 flex items-center gap-1.5">
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                            sinCentral
-                              ? 'bg-red-500'
-                              : bajoCentral
-                              ? 'bg-amber-500'
-                              : 'bg-emerald-500'
-                          }`}
-                        />
-                        <span>Tienda Central</span>
-                      </div>
                       <div
-                        className={`text-sm font-bold mt-0.5 ${
-                          sinCentral
-                            ? 'text-red-500 dark:text-red-400 font-medium'
-                            : bajoCentral
+                        className={`text-base font-black ${
+                          sinStockUbicacion
+                            ? esVistaCentral
+                              ? 'text-red-500 dark:text-red-400 font-semibold text-sm'
+                              : 'text-slate-400 dark:text-slate-500 font-semibold text-sm'
+                            : stockBajoUbicacion && esVistaCentral
                             ? 'text-amber-600 dark:text-amber-400'
-                            : 'text-slate-900 dark:text-slate-100'
+                            : 'text-slate-900 dark:text-white'
                         }`}
                       >
-                        {textoCentral}
+                        {textoStockUbicacion}
                       </div>
                     </div>
                   </div>
 
-                  {/* Acciones directas de 1 clic */}
+                  {/* Acciones contextuales según si estamos dentro de Almacén o de Tienda Central */}
                   {puedeOperarAlmacen && (
                     <div className="flex items-center gap-2 pt-0.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          abrirModalOperacion('compra_almacen', prod.id)
-                        }
-                        className="flex-1 h-8 rounded-xl bg-slate-100/90 dark:bg-white/[0.05] hover:bg-slate-200/80 dark:hover:bg-white/[0.1] text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center justify-center gap-1 transition cursor-pointer"
-                      >
-                        <Plus size={13} className="text-emerald-500" />
-                        <span>Entrada</span>
-                      </button>
+                      {!esVistaCentral ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              abrirModalOperacion('compra_almacen', prod.id)
+                            }
+                            className="flex-1 h-8.5 rounded-xl bg-slate-100/90 dark:bg-white/[0.05] hover:bg-slate-200/80 dark:hover:bg-white/[0.1] text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center justify-center gap-1 transition cursor-pointer"
+                          >
+                            <Plus size={13} className="text-emerald-500" />
+                            <span>Entrada</span>
+                          </button>
 
-                      <button
-                        type="button"
-                        disabled={st.almacen <= 0}
-                        onClick={() =>
-                          abrirModalOperacion('traspaso_a_central', prod.id)
-                        }
-                        className={`flex-1 h-8 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
-                          sugerirTraspaso
-                            ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold'
-                            : 'bg-slate-100/90 dark:bg-white/[0.05] hover:bg-slate-200/80 dark:hover:bg-white/[0.1] text-slate-700 dark:text-slate-200'
-                        }`}
-                      >
-                        <ArrowRightLeft size={13} />
-                        <span>Traspasar</span>
-                      </button>
+                          <button
+                            type="button"
+                            disabled={st.almacen <= 0}
+                            onClick={() =>
+                              abrirModalOperacion('traspaso_a_central', prod.id)
+                            }
+                            className={`flex-1 h-8.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                              sugerirTraspaso
+                                ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold'
+                                : 'bg-slate-100/90 dark:bg-white/[0.05] hover:bg-slate-200/80 dark:hover:bg-white/[0.1] text-slate-700 dark:text-slate-200'
+                            }`}
+                          >
+                            <ArrowRightLeft size={13} />
+                            <span>Traspasar</span>
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={st.almacen <= 0}
+                          onClick={() =>
+                            abrirModalOperacion('traspaso_a_central', prod.id)
+                          }
+                          className={`w-full h-8.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                            sugerirTraspaso
+                              ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                              : 'bg-slate-100/90 dark:bg-white/[0.05] hover:bg-slate-200/80 dark:hover:bg-white/[0.1] text-slate-700 dark:text-slate-200'
+                          }`}
+                        >
+                          <ArrowRightLeft size={13} />
+                          <span>
+                            {st.almacen > 0
+                              ? `Traer de Almacén (hay ${textoDepositoAux})`
+                              : 'Sin stock en Almacén'}
+                          </span>
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1123,15 +1416,18 @@ export default function AlmacenPage() {
             )}
           </div>
         ) : (
-          /* VISTA EN TABLA COMPACTA CON MINIATURA DE BOTELLA Y CERO RUIDO */
+          /* VISTA EN TABLA COMPACTA FOCALIZADA EN LA UBICACIÓN ELEGIDA */
           <div className="bg-white dark:bg-[#161922] rounded-2xl border border-slate-200/80 dark:border-white/[0.07] overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200/80 dark:border-white/[0.07] text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                     <th className="py-3 px-4">Bebida</th>
-                    <th className="py-3 px-4">Depósito</th>
-                    <th className="py-3 px-4">Tienda Central</th>
+                    <th className="py-3 px-4">
+                      {ubicacionActiva === 'central'
+                        ? 'Stock en Tienda Central'
+                        : 'Stock en Almacén'}
+                    </th>
                     {puedeOperarAlmacen && (
                       <th className="py-3 px-4 text-right">Acciones</th>
                     )}
@@ -1146,10 +1442,15 @@ export default function AlmacenPage() {
                     .map((prod) => {
                     const unidPaq = Math.max(1, Number(prod.unidades_por_paquete) || 6)
                     const st = stockPorProducto[prod.id] || { almacen: 0, central: 0 }
-                    const textoDeposito = formatearCantidadesLimpio(st.almacen, unidPaq)
-                    const textoCentral = formatearCantidadesLimpio(st.central, unidPaq)
-                    const sinCentral = st.central <= 0
-                    const bajoCentral = st.central > 0 && st.central < unidPaq * 2
+                    const esVistaCentral = ubicacionActiva === 'central'
+                    const unidadesUbicacion = esVistaCentral ? st.central : st.almacen
+                    const textoUbicacion = formatearCantidadesLimpio(
+                      unidadesUbicacion,
+                      unidPaq
+                    )
+                    const sinStockUbicacion = unidadesUbicacion <= 0
+                    const bajoUbicacion =
+                      unidadesUbicacion > 0 && unidadesUbicacion < unidPaq * 2
 
                     return (
                       <tr
@@ -1197,53 +1498,55 @@ export default function AlmacenPage() {
                         </td>
 
                         <td className="py-3 px-4 whitespace-nowrap">
-                          <span
-                            className={
-                              st.almacen > 0
-                                ? 'font-semibold text-slate-900 dark:text-slate-100'
-                                : 'text-xs text-slate-400 dark:text-slate-500'
-                            }
-                          >
-                            {textoDeposito}
-                          </span>
-                        </td>
-
-                        <td className="py-3 px-4 whitespace-nowrap">
-                          <div className="inline-flex items-center gap-2">
-                            <span
-                              className={`w-2 h-2 rounded-full shrink-0 ${
-                                sinCentral
-                                  ? 'bg-red-500'
-                                  : bajoCentral
-                                  ? 'bg-amber-500'
-                                  : 'bg-emerald-500'
-                              }`}
-                            />
+                          {esVistaCentral ? (
+                            <div className="inline-flex items-center gap-2">
+                              <span
+                                className={`w-2 h-2 rounded-full shrink-0 ${
+                                  sinStockUbicacion
+                                    ? 'bg-red-500'
+                                    : bajoUbicacion
+                                    ? 'bg-amber-500'
+                                    : 'bg-emerald-500'
+                                }`}
+                              />
+                              <span
+                                className={
+                                  sinStockUbicacion
+                                    ? 'text-xs font-medium text-red-500 dark:text-red-400'
+                                    : 'font-bold text-slate-900 dark:text-slate-100'
+                                }
+                              >
+                                {textoUbicacion}
+                              </span>
+                            </div>
+                          ) : (
                             <span
                               className={
-                                sinCentral
-                                  ? 'text-xs font-medium text-red-500 dark:text-red-400'
-                                  : 'font-semibold text-slate-900 dark:text-slate-100'
+                                !sinStockUbicacion
+                                  ? 'font-bold text-slate-900 dark:text-slate-100'
+                                  : 'text-xs text-slate-400 dark:text-slate-500'
                               }
                             >
-                              {textoCentral}
+                              {textoUbicacion}
                             </span>
-                          </div>
+                          )}
                         </td>
 
                         {puedeOperarAlmacen && (
                           <td className="py-3 px-4 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  abrirModalOperacion('compra_almacen', prod.id)
-                                }
-                                className="h-7.5 px-2.5 rounded-lg bg-slate-100 dark:bg-white/[0.05] hover:bg-slate-200/80 dark:hover:bg-white/[0.1] text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 transition cursor-pointer"
-                              >
-                                <Plus size={12} className="text-emerald-500" />
-                                <span>Entrada</span>
-                              </button>
+                              {!esVistaCentral && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    abrirModalOperacion('compra_almacen', prod.id)
+                                  }
+                                  className="h-7.5 px-2.5 rounded-lg bg-slate-100 dark:bg-white/[0.05] hover:bg-slate-200/80 dark:hover:bg-white/[0.1] text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 transition cursor-pointer"
+                                >
+                                  <Plus size={12} className="text-emerald-500" />
+                                  <span>Entrada</span>
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 disabled={st.almacen <= 0}
@@ -1253,7 +1556,11 @@ export default function AlmacenPage() {
                                 className="h-7.5 px-2.5 rounded-lg bg-slate-100 dark:bg-white/[0.05] hover:bg-amber-500 hover:text-slate-950 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-30 disabled:pointer-events-none"
                               >
                                 <ArrowRightLeft size={12} />
-                                <span>Traspasar</span>
+                                <span>
+                                  {esVistaCentral
+                                    ? 'Traer de Almacén'
+                                    : 'Traspasar'}
+                                </span>
                               </button>
                             </div>
                           </td>
